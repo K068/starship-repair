@@ -1,0 +1,12 @@
+{
+  "name": "starship-repair-workspace",
+  "private": true,
+  "scripts": {
+    "build:shared": "pnpm --filter @starship/shared build",
+    "dev:server": "pnpm --filter server dev",
+    "dev:web": "pnpm --filter web dev",
+    "dev": "pnpm build:shared && pnpm --parallel --filter server --filter web dev",
+    "build": "pnpm build:shared && pnpm --filter server build && pnpm --filter web build",
+    "typecheck": "pnpm build:shared && pnpm --filter server typecheck && pnpm --filter web typecheck"
+  }
+}
