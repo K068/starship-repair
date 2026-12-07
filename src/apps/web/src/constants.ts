@@ -4,6 +4,7 @@ import type {
   ControlIcon,
   ControlType,
   GameAct,
+  ManualCategory,
   PlayerRole,
   SfxType,
 } from '@starship/shared';
@@ -87,6 +88,12 @@ export const ACT_NAMES: Record<GameAct, string> = {
   2: '第 2 幕 · 小行星带',
   3: '第 3 幕 · 信任危机',
   4: '第 4 幕 · 曲速跃迁',
+};
+
+export const CATEGORY_META: Record<ManualCategory, { label: string; emoji: string }> = {
+  engine: { label: '引擎舱', emoji: '⚙️' },
+  life_support: { label: '维生舱', emoji: '🫧' },
+  circuit: { label: '电路舱', emoji: '⚡' },
 };
 
 let audioCtx: AudioContext | null = null;

@@ -12,14 +12,18 @@ import {
   type GameSfxTriggerPayload,
   type ManualRule,
   type Player,
+  type PlayerRole,
   type RoomState,
 } from '@starship/shared';
 import { createInitialStats, RoomError, type RoomManager } from './roomManager.js';
 import {
   ACTION_LABELS,
+  CATEGORY_LABELS,
   COLOR_LABELS,
   ICON_LABELS,
   corruptManualRule,
+  createCalibrationCrisisData,
+  evaluateRuleCondition,
   generateMatchData,
   shufflePanelControls,
 } from './ruleGenerator.js';
@@ -32,7 +36,11 @@ const WRONG_OP_HEALTH_COST = 5;
 
 export interface GameEngineCallbacks {
   onStateChanged: (room: RoomState, simNow: number) => void;
-  onSfxTrigger: (roomId: string, payload: GameSfxTriggerPayload) => void;
+  onSfxTrigger: (
+    roomId: string,
+    payload: GameSfxTriggerPayload,
+    targetRole?: PlayerRole,
+  ) => void;
   onGameEnded?: (room: RoomState) => void;
 }
 
@@ -45,7 +53,11 @@ interface RoomRuntime {
   simNow: number;
   elapsedMs: number;
   nextCrisisAt: number;
+  nextSecondCrisisAt: number;
   act2DisruptTriggered: boolean;
+  radarGlitchTriggered: boolean;
+  act2CalibrationTriggered: boolean;
+  act3CalibrationTriggered: boolean;
   act3FakeRuleTriggered: boolean;
   corruptedRuleId: string | null;
   corruptedRuleSpawned: boolean;
@@ -114,9 +126,13 @@ export class GameEngine {
     room.shipHealth = 100;
     room.sharedPower = 100;
     room.manualBlackoutUntil = null;
+    room.radarNoiseLevel = 0;
+    room.radarStabilizeCooldownUntil = null;
+    room.comboCount = 0;
+    room.overclockLevel = 0;
     room.panelControls = panelControls;
     room.manualRules = manualRules;
-    room.activeCrisis = null;
+    room.activeCrises = [];
     room.activeDisrupt = null;
     room.radarAlerts = [];
     room.syncWindow = null;
@@ -134,7 +150,11 @@ export class GameEngine {
       simNow: startNow,
       elapsedMs: 0,
       nextCrisisAt: startNow,
+      nextSecondCrisisAt: startNow + 6000,
       act2DisruptTriggered: false,
+      radarGlitchTriggered: false,
+      act2CalibrationTriggered: false,
+      act3CalibrationTriggered: false,
       act3FakeRuleTriggered: false,
       corruptedRuleId: null,
       corruptedRuleSpawned: false,
@@ -146,7 +166,7 @@ export class GameEngine {
     };
 
     this.runtimes.set(room.roomId, runtime);
-    this.spawnCrisisForAct(room, runtime);
+    this.spawnSequenceCrisis(room, runtime);
 
     const realIntervalMs = Math.max(25, Math.round(TICK_SIM_MS / this.timeScale));
     runtime.timer = setInterval(() => {
@@ -188,47 +208,68 @@ export class GameEngine {
       control.state = 'on';
     }
 
-    if (!room.activeCrisis) {
+    const sequenceCrises = room.activeCrises
+      .filter((crisis) => crisis.kind === 'sequence')
+      .sort((a, b) => a.deadlineAt - b.deadlineAt);
+
+    if (sequenceCrises.length === 0) {
       this.callbacks.onSfxTrigger(room.roomId, { type: 'click' });
       return;
     }
 
-    const expected = room.activeCrisis.steps[room.activeCrisis.currentStepIndex];
-    const isCorrect =
-      expected !== undefined &&
-      expected.controlId === controlId &&
-      expected.actionType === actionType;
+    const matchedCrisis = sequenceCrises.find((crisis) => {
+      const expected = crisis.steps[crisis.currentStepIndex];
+      return (
+        expected !== undefined &&
+        expected.controlId === controlId &&
+        expected.actionType === actionType
+      );
+    });
 
-    if (isCorrect) {
+    if (matchedCrisis) {
       player.stats.correctOps += 1;
-      room.activeCrisis.currentStepIndex += 1;
-      this.appendLog(room, runtime, 'OP_CORRECT', player, `正确执行 ${COLOR_LABELS[control.color]}${ICON_LABELS[control.icon]}（${ACTION_LABELS[actionType]}）`);
+      matchedCrisis.currentStepIndex += 1;
+      this.appendLog(
+        room,
+        runtime,
+        'OP_CORRECT',
+        player,
+        `正确执行 ${COLOR_LABELS[control.color]}${ICON_LABELS[control.icon]}（${ACTION_LABELS[actionType]}）`,
+      );
 
-      if (room.activeCrisis.currentStepIndex >= room.activeCrisis.steps.length) {
-        const solvedRuleNum = room.activeCrisis.ruleNumber;
+      if (matchedCrisis.currentStepIndex >= matchedCrisis.steps.length) {
+        room.activeCrises = room.activeCrises.filter(
+          (item) => item.crisisId !== matchedCrisis.crisisId,
+        );
         this.appendLog(
           room,
           runtime,
           'CRISIS_RESOLVED',
           player,
-          `排除规则 #${solvedRuleNum} 故障`,
+          `排除 ${CATEGORY_LABELS[matchedCrisis.category]} ${matchedCrisis.ruleTitle} 故障`,
         );
-        room.activeCrisis = null;
         this.callbacks.onSfxTrigger(room.roomId, {
           type: 'click',
-          message: '🔧 故障已排除！',
+          message: `🔧 ${matchedCrisis.ruleTitle} 故障已排除！`,
         });
 
-        if (room.act === 4 && !runtime.finalWarpTriggered) {
+        this.applyCleanSolveCombo(room, runtime, player);
+
+        if (
+          room.act === 4 &&
+          !runtime.finalWarpTriggered &&
+          room.activeCrises.length === 0 &&
+          matchedCrisis.steps.length === 3
+        ) {
           this.triggerSyncWindow(room, runtime, {
             syncIndex: 3,
             isFinalWarp: true,
-            requiredHoldMs: 2000,
+            requiredHoldMs: this.getSyncHoldTargetMs(room, 2000),
             durationMs: 7000,
             damageOnFail: 100,
           });
-        } else {
-          runtime.nextCrisisAt = runtime.simNow + 2000;
+        } else if (room.activeCrises.length === 0) {
+          runtime.nextCrisisAt = runtime.simNow + 1800;
         }
       } else {
         this.callbacks.onSfxTrigger(room.roomId, { type: 'click' });
@@ -241,6 +282,7 @@ export class GameEngine {
 
     // Wrong operation
     player.stats.wrongOps += 1;
+    room.comboCount = 0;
     const powerCost =
       room.activeDisrupt?.type === 'DOUBLE_POWER_COST'
         ? DOUBLE_WRONG_POWER_COST
@@ -259,7 +301,7 @@ export class GameEngine {
 
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'error',
-      message: `⚡ 操作失误！电力 -${powerCost}%，船体 -${WRONG_OP_HEALTH_COST}%`,
+      message: `⚡ 操作失误！连击中断，电力 -${powerCost}%，船体 -${WRONG_OP_HEALTH_COST}%`,
     });
 
     if (room.sharedPower < BLACKOUT_POWER_THRESHOLD) {
@@ -274,7 +316,7 @@ export class GameEngine {
       );
       this.callbacks.onSfxTrigger(room.roomId, {
         type: 'blackout',
-        message: '🔌 电力过低！手册端陷入 3 秒黑屏！',
+        message: '🔌 电力过低！手册端陷入黑屏，快手摇发电！',
       });
     }
 
@@ -285,6 +327,147 @@ export class GameEngine {
       return;
     }
 
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  handleRadarDenoise(roomId: string, clientId: string): void {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING') {
+      return;
+    }
+    const player = this.requirePlayer(room, clientId);
+    if (player.role !== 'radar') {
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员（A）可以执行雷达去噪');
+    }
+    if (room.radarNoiseLevel <= 0) {
+      return;
+    }
+
+    room.radarNoiseLevel = Math.max(0, room.radarNoiseLevel - 25);
+    if (room.radarNoiseLevel === 0) {
+      if (room.activeDisrupt?.type === 'RADAR_GLITCH') {
+        room.activeDisrupt = null;
+      }
+      this.callbacks.onSfxTrigger(room.roomId, {
+        type: 'click',
+        message: '📡 雷达信号干扰已清除！',
+      });
+    } else {
+      this.callbacks.onSfxTrigger(room.roomId, { type: 'click' });
+    }
+
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  handleRadarStabilize(roomId: string, clientId: string): void {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING') {
+      throw new RoomError('INVALID_PHASE', '当前阶段无法释放稳压技能');
+    }
+
+    const player = this.requirePlayer(room, clientId);
+    if (player.role !== 'radar') {
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员（A）可以使用紧急稳压');
+    }
+    if (
+      room.radarStabilizeCooldownUntil !== null &&
+      runtime.simNow < room.radarStabilizeCooldownUntil
+    ) {
+      throw new RoomError('SKILL_COOLDOWN', '紧急稳压仍在冷却中');
+    }
+    if (room.sharedPower < 20) {
+      throw new RoomError('LOW_POWER', '共享电力不足 20%，无法释放紧急稳压');
+    }
+    if (room.activeCrises.length === 0) {
+      throw new RoomError('NO_ACTIVE_CRISIS', '当前没有进行中的故障');
+    }
+
+    room.sharedPower = Math.max(0, Number((room.sharedPower - 20).toFixed(1)));
+    room.radarStabilizeCooldownUntil = runtime.simNow + 15000;
+    for (const crisis of room.activeCrises) {
+      crisis.deadlineAt += 4000;
+    }
+
+    this.appendLog(
+      room,
+      runtime,
+      'RADAR_STABILIZE',
+      player,
+      '启动紧急稳压，所有故障倒计时 +4 秒（消耗 20% 电力）',
+    );
+    this.callbacks.onSfxTrigger(room.roomId, {
+      type: 'sync_ok',
+      message: '🛡️ 雷达员启动紧急稳压！故障倒计时 +4s！',
+    });
+
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  handleManualCrank(roomId: string, clientId: string): void {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING') {
+      return;
+    }
+
+    const player = this.requirePlayer(room, clientId);
+    if (player.role !== 'manual') {
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有手册员（C）可以摇动应急发电机');
+    }
+    if (room.manualBlackoutUntil === null || runtime.simNow >= room.manualBlackoutUntil) {
+      return;
+    }
+
+    room.manualBlackoutUntil -= 600;
+    room.sharedPower = Math.min(100, Number((room.sharedPower + 4).toFixed(1)));
+
+    if (room.manualBlackoutUntil <= runtime.simNow) {
+      room.manualBlackoutUntil = null;
+      this.appendLog(room, runtime, 'MANUAL_CRANK', player, '手摇发电提前恢复手册供电');
+      this.callbacks.onSfxTrigger(room.roomId, {
+        type: 'sync_ok',
+        message: '⚡ 手册员手摇发电成功，提前恢复照明！',
+      });
+    } else {
+      this.callbacks.onSfxTrigger(room.roomId, { type: 'click' });
+    }
+
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  handleCalibrateAdjust(roomId: string, clientId: string, delta: number): void {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING') {
+      return;
+    }
+
+    const player = this.requirePlayer(room, clientId);
+    if (player.role !== 'operator') {
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有操作手（B）可以调节校准阀门');
+    }
+
+    const calCrisis = room.activeCrises.find(
+      (crisis) => crisis.kind === 'calibration' && crisis.calibration,
+    );
+    if (!calCrisis?.calibration) {
+      return;
+    }
+
+    const safeDelta = Number.isFinite(delta) ? Math.max(-15, Math.min(15, Math.round(delta))) : 0;
+    if (safeDelta === 0) return;
+
+    const cal = calCrisis.calibration;
+    cal.currentValue = Math.max(0, Math.min(100, cal.currentValue + safeDelta));
+    cal.inZone = cal.currentValue >= cal.targetMin && cal.currentValue <= cal.targetMax;
+
+    this.callbacks.onSfxTrigger(room.roomId, { type: 'click' });
+    room.updatedAt = runtime.simNow;
     this.callbacks.onStateChanged(room, runtime.simNow);
   }
 
@@ -371,9 +554,13 @@ export class GameEngine {
     room.shipHealth = 100;
     room.sharedPower = 100;
     room.manualBlackoutUntil = null;
+    room.radarNoiseLevel = 0;
+    room.radarStabilizeCooldownUntil = null;
+    room.comboCount = 0;
+    room.overclockLevel = 0;
     room.panelControls = [];
     room.manualRules = [];
-    room.activeCrisis = null;
+    room.activeCrises = [];
     room.activeDisrupt = null;
     room.radarAlerts = [];
     room.syncWindow = null;
@@ -420,6 +607,13 @@ export class GameEngine {
     }
 
     if (
+      room.radarStabilizeCooldownUntil !== null &&
+      runtime.simNow >= room.radarStabilizeCooldownUntil
+    ) {
+      room.radarStabilizeCooldownUntil = null;
+    }
+
+    if (
       room.activeDisrupt &&
       room.activeDisrupt.expiresAt !== null &&
       runtime.simNow >= room.activeDisrupt.expiresAt
@@ -432,9 +626,9 @@ export class GameEngine {
       room.act = nextAct;
       const actMessages: Record<GameAct, string> = {
         1: '第 1 幕：点火磨合',
-        2: '☄️ 第 2 幕：小行星带！双步故障来袭',
-        3: '⚠️ 第 3 幕：信任危机！警惕系统篡改',
-        4: '🔥 第 4 幕：曲速跃迁！最后冲刺',
+        2: '☄️ 第 2 幕：小行星带！条件规则与盲调校准来袭',
+        3: '⚠️ 第 3 幕：信任危机！真假手册与双线并发警报',
+        4: '🔥 第 4 幕：曲速跃迁！极限并发抢修',
       };
       this.callbacks.onSfxTrigger(room.roomId, {
         type: 'alarm',
@@ -442,25 +636,40 @@ export class GameEngine {
       });
     }
 
-    // Act 2 disrupt at 35s
-    if (room.elapsedSec >= 35 && !runtime.act2DisruptTriggered) {
+    // Act 2 disrupt at 33s
+    if (room.elapsedSec >= 33 && !runtime.act2DisruptTriggered) {
       runtime.act2DisruptTriggered = true;
       this.triggerAct2Disrupt(room, runtime);
     }
 
-    // Act 3 fake manual rule at 62s
+    // Act 3 fake manual rule at 62s (ONLY radar sees the secret alert!)
     if (room.elapsedSec >= 62 && !runtime.act3FakeRuleTriggered) {
       runtime.act3FakeRuleTriggered = true;
       this.triggerAct3FakeRule(room, runtime);
     }
 
-    // Sync window triggers
+    // Act 3 guaranteed RADAR_GLITCH at 68s if not yet triggered
+    if (room.elapsedSec >= 68 && !runtime.radarGlitchTriggered && room.phase === 'PLAYING') {
+      runtime.radarGlitchTriggered = true;
+      room.radarNoiseLevel = 100;
+      this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 干扰：雷达雪花屏开启');
+      this.callbacks.onSfxTrigger(
+        room.roomId,
+        {
+          type: 'alarm',
+          message: '📡 警告：雷达遭受强电磁雪花干扰！请狂点去噪按钮！',
+        },
+        'radar',
+      );
+    }
+
+    // Sync windows
     if (room.elapsedSec >= 53 && !runtime.sync1Triggered && room.phase === 'PLAYING') {
       runtime.sync1Triggered = true;
       this.triggerSyncWindow(room, runtime, {
         syncIndex: 1,
         isFinalWarp: false,
-        requiredHoldMs: 1500,
+        requiredHoldMs: this.getSyncHoldTargetMs(room, 1500),
         durationMs: 7000,
         damageOnFail: 20,
       });
@@ -469,7 +678,7 @@ export class GameEngine {
       this.triggerSyncWindow(room, runtime, {
         syncIndex: 2,
         isFinalWarp: false,
-        requiredHoldMs: 1500,
+        requiredHoldMs: this.getSyncHoldTargetMs(room, 1500),
         durationMs: 7000,
         damageOnFail: 25,
       });
@@ -477,7 +686,7 @@ export class GameEngine {
       this.triggerSyncWindow(room, runtime, {
         syncIndex: 3,
         isFinalWarp: true,
-        requiredHoldMs: 2000,
+        requiredHoldMs: this.getSyncHoldTargetMs(room, 2000),
         durationMs: 7000,
         damageOnFail: 100,
       });
@@ -514,7 +723,8 @@ export class GameEngine {
         room.sharedPower = Math.min(100, room.sharedPower + 30);
         room.syncWindow = null;
         room.phase = 'PLAYING';
-        runtime.nextCrisisAt = runtime.simNow + 2000;
+        runtime.nextCrisisAt = runtime.simNow + 1800;
+        runtime.nextSecondCrisisAt = runtime.simNow + 5500;
         this.callbacks.onSfxTrigger(room.roomId, {
           type: 'sync_ok',
           message: '✅ 同步泄压成功！船体 +10%，电力 +30%',
@@ -539,7 +749,8 @@ export class GameEngine {
         room.shipHealth = Math.max(0, room.shipHealth - dmg);
         room.syncWindow = null;
         room.phase = 'PLAYING';
-        runtime.nextCrisisAt = runtime.simNow + 2000;
+        runtime.nextCrisisAt = runtime.simNow + 1800;
+        runtime.nextSecondCrisisAt = runtime.simNow + 5500;
         this.callbacks.onSfxTrigger(room.roomId, {
           type: 'error',
           message: `💥 同步泄压失败！船体 -${dmg}%`,
@@ -551,22 +762,69 @@ export class GameEngine {
         }
       }
     } else if (room.phase === 'PLAYING') {
-      if (room.activeCrisis && runtime.simNow >= room.activeCrisis.deadlineAt) {
-        const failedRuleNum = room.activeCrisis.ruleNumber;
-        const dmg = room.activeCrisis.damageOnFail;
-        room.shipHealth = Math.max(0, room.shipHealth - dmg);
+      // 1. Update blind calibration hold progress
+      const solvedCalIds: string[] = [];
+      for (const crisis of room.activeCrises) {
+        if (crisis.kind !== 'calibration' || !crisis.calibration) continue;
+        const cal = crisis.calibration;
+        cal.inZone = cal.currentValue >= cal.targetMin && cal.currentValue <= cal.targetMax;
+        if (cal.inZone) {
+          cal.holdAccumulatedMs += TICK_SIM_MS;
+        } else {
+          cal.holdAccumulatedMs = Math.max(0, cal.holdAccumulatedMs - 250);
+        }
+        cal.progress = Math.min(1, Number((cal.holdAccumulatedMs / cal.requiredHoldMs).toFixed(3)));
+        if (cal.holdAccumulatedMs >= cal.requiredHoldMs) {
+          solvedCalIds.push(crisis.crisisId);
+        }
+      }
+
+      if (solvedCalIds.length > 0) {
+        room.activeCrises = room.activeCrises.filter(
+          (crisis) => !solvedCalIds.includes(crisis.crisisId),
+        );
+        const operator = room.players.find((p) => p.role === 'operator');
         this.appendLog(
           room,
           runtime,
-          'CRISIS_TIMEOUT',
-          undefined,
-          `规则 #${failedRuleNum} 故障超时未修，船体 -${dmg}`,
+          'CALIBRATION_SOLVED',
+          operator,
+          '双人盲调校准完成！',
         );
-        room.activeCrisis = null;
-        runtime.nextCrisisAt = runtime.simNow + 2000;
+        this.callbacks.onSfxTrigger(room.roomId, {
+          type: 'sync_ok',
+          message: '🎯 曲速压力盲调校准完成！',
+        });
+        this.applyCleanSolveCombo(room, runtime, operator);
+        if (room.activeCrises.length === 0) {
+          runtime.nextCrisisAt = runtime.simNow + 1800;
+        }
+      }
+
+      // 2. Check crisis timeouts
+      const expired = room.activeCrises.filter((crisis) => runtime.simNow >= crisis.deadlineAt);
+      if (expired.length > 0) {
+        const expiredIds = new Set(expired.map((c) => c.crisisId));
+        room.activeCrises = room.activeCrises.filter((c) => !expiredIds.has(c.crisisId));
+        const totalDmg = expired.reduce((sum, c) => sum + c.damageOnFail, 0);
+        room.shipHealth = Math.max(0, room.shipHealth - totalDmg);
+        room.comboCount = 0;
+
+        for (const c of expired) {
+          this.appendLog(
+            room,
+            runtime,
+            'CRISIS_TIMEOUT',
+            undefined,
+            `${c.ruleTitle} 故障超时未修，船体 -${c.damageOnFail}`,
+          );
+        }
+        if (room.activeCrises.length === 0) {
+          runtime.nextCrisisAt = runtime.simNow + 1800;
+        }
         this.callbacks.onSfxTrigger(room.roomId, {
           type: 'error',
-          message: `🚨 抢修超时！船体 -${dmg}%`,
+          message: `🚨 抢修超时！连击归零，船体 -${totalDmg}%`,
         });
 
         if (room.shipHealth <= 0) {
@@ -575,8 +833,40 @@ export class GameEngine {
         }
       }
 
-      if (!room.activeCrisis && runtime.simNow >= runtime.nextCrisisAt) {
-        this.spawnCrisisForAct(room, runtime);
+      // 3. Spawn blind calibration in Act 2 (40s) and Act 3 (76s)
+      const hasCalibration = room.activeCrises.some((c) => c.kind === 'calibration');
+      if (
+        room.act === 2 &&
+        room.elapsedSec >= 40 &&
+        !runtime.act2CalibrationTriggered &&
+        !hasCalibration &&
+        room.activeCrises.length < 2
+      ) {
+        runtime.act2CalibrationTriggered = true;
+        this.spawnCalibrationCrisis(room, runtime);
+      } else if (
+        room.act === 3 &&
+        room.elapsedSec >= 76 &&
+        !runtime.act3CalibrationTriggered &&
+        !hasCalibration &&
+        room.activeCrises.length < 2
+      ) {
+        runtime.act3CalibrationTriggered = true;
+        this.spawnCalibrationCrisis(room, runtime);
+      }
+
+      // 4. Spawn sequence crises (up to 2 concurrent in Act 3 >= 72s & Act 4)
+      const allowDual = (room.act === 3 && room.elapsedSec >= 72) || room.act === 4;
+      if (room.activeCrises.length === 0 && runtime.simNow >= runtime.nextCrisisAt) {
+        this.spawnSequenceCrisis(room, runtime);
+        runtime.nextSecondCrisisAt = runtime.simNow + 4500;
+      } else if (
+        allowDual &&
+        room.activeCrises.length === 1 &&
+        runtime.simNow >= runtime.nextSecondCrisisAt
+      ) {
+        this.spawnSequenceCrisis(room, runtime);
+        runtime.nextSecondCrisisAt = runtime.simNow + 8000;
       }
     }
 
@@ -596,19 +886,50 @@ export class GameEngine {
     return 4;
   }
 
-  private spawnCrisisForAct(room: RoomState, runtime: RoomRuntime): void {
+  private getSyncHoldTargetMs(room: RoomState, baseMs: number): number {
+    const discount = Math.min(500, room.overclockLevel * 200);
+    return Math.max(1000, baseMs - discount);
+  }
+
+  private applyCleanSolveCombo(
+    room: RoomState,
+    runtime: RoomRuntime,
+    actor: Player | undefined,
+  ): void {
+    room.comboCount += 1;
+    if (room.comboCount % 3 === 0) {
+      room.overclockLevel += 1;
+      room.shipHealth = Math.min(100, room.shipHealth + 8);
+      room.sharedPower = Math.min(100, Number((room.sharedPower + 15).toFixed(1)));
+      this.appendLog(
+        room,
+        runtime,
+        'OVERCLOCK',
+        actor,
+        `达成 ${room.comboCount} 连击超频 Lv.${room.overclockLevel}，船体 +8%，电力 +15%`,
+      );
+      this.callbacks.onSfxTrigger(room.roomId, {
+        type: 'sync_ok',
+        message: `🔥 连击 x${room.comboCount} 触发超频 Lv.${room.overclockLevel}！船体 +8%，电力 +15%！`,
+      });
+    }
+  }
+
+  private spawnSequenceCrisis(room: RoomState, runtime: RoomRuntime): void {
     const stepTarget = room.act === 1 ? 1 : room.act === 4 ? 3 : 2;
     const timeoutMs =
-      room.act === 1 ? 14000 : room.act === 2 ? 16000 : room.act === 3 ? 15000 : 18000;
+      room.act === 1 ? 14000 : room.act === 2 ? 16000 : room.act === 3 ? 16000 : 18000;
     const damageOnFail = room.act === 4 ? 25 : 20;
 
+    const activeRuleIds = new Set(room.activeCrises.map((c) => c.ruleId));
     let chosenRule: ManualRule | undefined;
 
     if (
       room.act === 3 &&
       runtime.act3FakeRuleTriggered &&
       !runtime.corruptedRuleSpawned &&
-      runtime.corruptedRuleId
+      runtime.corruptedRuleId &&
+      !activeRuleIds.has(runtime.corruptedRuleId)
     ) {
       chosenRule = room.manualRules.find((rule) => rule.ruleId === runtime.corruptedRuleId);
       if (chosenRule) {
@@ -617,8 +938,13 @@ export class GameEngine {
     }
 
     if (!chosenRule) {
-      const candidates = room.manualRules.filter((rule) => rule.steps.length === stepTarget);
-      const pool = candidates.length > 0 ? candidates : room.manualRules;
+      const candidates = room.manualRules.filter(
+        (rule) => rule.steps.length === stepTarget && !activeRuleIds.has(rule.ruleId),
+      );
+      const pool =
+        candidates.length > 0
+          ? candidates
+          : room.manualRules.filter((rule) => !activeRuleIds.has(rule.ruleId));
       const nonRepeating = pool.filter((rule) => rule.ruleId !== runtime.lastRuleId);
       const finalPool = nonRepeating.length > 0 ? nonRepeating : pool;
       chosenRule = finalPool[Math.floor(Math.random() * finalPool.length)];
@@ -626,31 +952,83 @@ export class GameEngine {
 
     runtime.lastRuleId = chosenRule.ruleId;
 
+    let resolvedSteps = chosenRule.steps;
+    if (chosenRule.condition) {
+      const condMatches = evaluateRuleCondition(chosenRule.condition.type, {
+        shipHealth: room.shipHealth,
+        sharedPower: room.sharedPower,
+        panelControls: room.panelControls,
+      });
+      if (!condMatches) {
+        resolvedSteps = chosenRule.condition.altSteps;
+      }
+    }
+
     const crisis: ActiveCrisis = {
       crisisId: nextId('crisis'),
+      kind: 'sequence',
       ruleId: chosenRule.ruleId,
       ruleNumber: chosenRule.ruleNumber,
+      ruleTitle: chosenRule.title,
+      category: chosenRule.category,
       visualCue: chosenRule.visualCue,
-      steps: chosenRule.steps,
+      steps: resolvedSteps,
       currentStepIndex: 0,
       startedAt: runtime.simNow,
       deadlineAt: runtime.simNow + timeoutMs,
       damageOnFail,
     };
 
-    room.activeCrisis = crisis;
+    room.activeCrises.push(crisis);
     this.appendLog(
       room,
       runtime,
       'CRISIS_SPAWNED',
       undefined,
-      `第 ${room.act} 幕刷出故障：规则 #${chosenRule.ruleNumber}（${chosenRule.steps.length} 步）`,
+      `第 ${room.act} 幕刷出故障：${CATEGORY_LABELS[chosenRule.category]} ${chosenRule.title}（${resolvedSteps.length} 步）`,
     );
   }
 
+  private spawnCalibrationCrisis(room: RoomState, runtime: RoomRuntime): void {
+    const calibration = createCalibrationCrisisData();
+    const crisis: ActiveCrisis = {
+      crisisId: nextId('cal'),
+      kind: 'calibration',
+      ruleId: 'calibration',
+      ruleNumber: 0,
+      ruleTitle: '曲速压力盲调',
+      category: 'engine',
+      visualCue: {
+        icon: 'wave',
+        waveColor: 'blue',
+        gaugeLabel: 'PRESSURE SYNC',
+        gaugeLevel: 'high',
+      },
+      steps: [],
+      currentStepIndex: 0,
+      startedAt: runtime.simNow,
+      deadlineAt: runtime.simNow + 18000,
+      damageOnFail: 20,
+      calibration,
+    };
+
+    room.activeCrises.push(crisis);
+    this.appendLog(
+      room,
+      runtime,
+      'CRISIS_SPAWNED',
+      undefined,
+      `触发双人盲调校准（目标区间 ${calibration.targetMin}..${calibration.targetMax}）`,
+    );
+    this.callbacks.onSfxTrigger(room.roomId, {
+      type: 'alarm',
+      message: '🎛️ 紧急盲调校准！雷达员快指挥操作手左右调压！',
+    });
+  }
+
   private triggerAct2Disrupt(room: RoomState, runtime: RoomRuntime): void {
-    const useShuffle = Math.random() < 0.5;
-    if (useShuffle) {
+    const roll = Math.random();
+    if (roll < 0.34) {
       room.panelControls = shufflePanelControls(room.panelControls);
       room.activeDisrupt = {
         type: 'SHUFFLE_PANEL',
@@ -667,27 +1045,59 @@ export class GameEngine {
       return;
     }
 
-    const remainingAct2Ms = Math.max(2000, (60 - room.elapsedSec) * 1000);
+    if (roll < 0.67) {
+      const remainingAct2Ms = Math.max(2000, (60 - room.elapsedSec) * 1000);
+      room.activeDisrupt = {
+        type: 'DOUBLE_POWER_COST',
+        label: '耗电翻倍',
+        description: 'AI 捣乱！按错控件耗电翻倍（-45），请谨慎操作！',
+        startedAt: runtime.simNow,
+        expiresAt: runtime.simNow + remainingAct2Ms,
+      };
+      this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：耗电翻倍');
+      this.callbacks.onSfxTrigger(room.roomId, {
+        type: 'alarm',
+        message: '⚡ 警告：本幕误操作耗电翻倍！',
+      });
+      return;
+    }
+
+    runtime.radarGlitchTriggered = true;
+    room.radarNoiseLevel = 100;
     room.activeDisrupt = {
-      type: 'DOUBLE_POWER_COST',
-      label: '耗电翻倍',
-      description: 'AI 捣乱！按错控件耗电翻倍（-45），请谨慎操作！',
+      type: 'RADAR_GLITCH',
+      label: '雷达雪花',
+      description: 'AI 干扰雷达频段！雷达员需狂点去噪按钮恢复视野！',
       startedAt: runtime.simNow,
-      expiresAt: runtime.simNow + remainingAct2Ms,
+      expiresAt: null,
     };
-    this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：耗电翻倍');
-    this.callbacks.onSfxTrigger(room.roomId, {
-      type: 'alarm',
-      message: '⚡ 警告：本幕误操作耗电翻倍！',
-    });
+    this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：雷达雪花干扰');
+    this.callbacks.onSfxTrigger(
+      room.roomId,
+      {
+        type: 'alarm',
+        message: '📡 警告：雷达信号被雪花干扰遮蔽，快点击去噪！',
+      },
+      'radar',
+    );
   }
 
   private triggerAct3FakeRule(room: RoomState, runtime: RoomRuntime): void {
-    const twoStepRules = room.manualRules.filter((rule) => rule.steps.length === 2);
-    const pool = twoStepRules.length > 0 ? twoStepRules : room.manualRules;
-    const preferred = pool.filter((rule) => rule.ruleId !== room.activeCrisis?.ruleId);
-    const targetPool = preferred.length > 0 ? preferred : pool;
-    const targetRule = targetPool[Math.floor(Math.random() * targetPool.length)];
+    const activeIds = new Set(room.activeCrises.map((c) => c.ruleId));
+    const cleanTwoStep = room.manualRules.filter(
+      (rule) => rule.steps.length === 2 && !rule.condition && !activeIds.has(rule.ruleId),
+    );
+    const twoStepFallback = room.manualRules.filter(
+      (rule) => rule.steps.length === 2 && !rule.condition,
+    );
+    const pool =
+      cleanTwoStep.length > 0
+        ? cleanTwoStep
+        : twoStepFallback.length > 0
+          ? twoStepFallback
+          : room.manualRules;
+
+    const targetRule = pool[Math.floor(Math.random() * pool.length)];
 
     const { corruptedSteps, alertMessage } = corruptManualRule(targetRule, room.panelControls);
     targetRule.isCorrupted = true;
@@ -697,7 +1107,7 @@ export class GameEngine {
     room.activeDisrupt = {
       type: 'FAKE_MANUAL_RULE',
       label: '假手册篡改',
-      description: `AI 劫持了第 ${targetRule.ruleNumber} 条手册！雷达端已收到真实指令警告。`,
+      description: `绝密：AI 已暗中篡改【${CATEGORY_LABELS[targetRule.category]} · ${targetRule.title}】手册！`,
       startedAt: runtime.simNow,
       expiresAt: null,
       targetRuleNumber: targetRule.ruleNumber,
@@ -716,12 +1126,17 @@ export class GameEngine {
       runtime,
       'DISRUPT_TRIGGERED',
       undefined,
-      `AI 篡改了规则 #${targetRule.ruleNumber} 的手册内容，仅雷达端收到真实警告`,
+      `AI 暗中篡改了 ${targetRule.title} 手册，仅雷达端收到绝密警告`,
     );
-    this.callbacks.onSfxTrigger(room.roomId, {
-      type: 'alarm',
-      message: '🕵️ 信任危机！AI 篡改了部分手册，请听从雷达员指挥！',
-    });
+    // Only Radar A gets the tamper alert SFX so Manual C stays genuinely fooled!
+    this.callbacks.onSfxTrigger(
+      room.roomId,
+      {
+        type: 'alarm',
+        message: '🕵️ 雷达绝密密报：AI 已暗中篡改手册，快按红框警告指挥！',
+      },
+      'radar',
+    );
   }
 
   private triggerSyncWindow(
@@ -740,7 +1155,7 @@ export class GameEngine {
     }
 
     room.phase = 'SYNC_RELEASE';
-    room.activeCrisis = null;
+    room.activeCrises = [];
     this.clearAllSyncHold(room);
     runtime.syncFirstHoldRecorded.clear();
 
@@ -763,15 +1178,15 @@ export class GameEngine {
       'SYNC_START',
       undefined,
       params.isFinalWarp
-        ? '开启终极曲速同步点火（全员同时按住 2.0s）'
-        : `开启第 ${params.syncIndex} 次全员同步泄压（全员同时按住 1.5s）`,
+        ? `开启终极曲速同步点火（全员同时按住 ${(params.requiredHoldMs / 1000).toFixed(1)}s）`
+        : `开启第 ${params.syncIndex} 次全员同步泄压（全员同时按住 ${(params.requiredHoldMs / 1000).toFixed(1)}s）`,
     );
 
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'alarm',
       message: params.isFinalWarp
-        ? '🚀 终极曲速点火！全员同时长按点火按钮 2 秒！'
-        : '🆘 紧急同步泄压！全员同时长按按钮 1.5 秒！',
+        ? '🚀 终极曲速点火！全员同时长按点火按钮！'
+        : '🆘 紧急同步泄压！全员同时长按按钮！',
     });
   }
 
@@ -785,9 +1200,10 @@ export class GameEngine {
     this.clearAllSyncHold(room);
 
     room.phase = 'RESULT';
-    room.activeCrisis = null;
+    room.activeCrises = [];
     room.syncWindow = null;
     room.manualBlackoutUntil = null;
+    room.radarNoiseLevel = 0;
     room.updatedAt = runtime.simNow;
 
     const rating = this.computeRating(victory, room.shipHealth);

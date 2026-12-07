@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
+  ALL_ROLES,
+  MANUAL_CATEGORIES,
   SOCKET_EVENTS,
   VALID_ACTIONS_BY_CONTROL_TYPE,
   type ActionType,
   type ClientRoomView,
   type ClientToServerEvents,
+  type ManualCategory,
+  type PlayerRole,
   type ServerToClientEvents,
   type SfxType,
 } from '@starship/shared';
 import {
   ACT_NAMES,
   ACTION_LABELS,
+  CATEGORY_META,
   COLOR_META,
   CONTROL_TYPE_LABELS,
   ICON_META,
@@ -48,12 +53,14 @@ export default function App() {
   const [joinRoomId, setJoinRoomId] = useState<string>(
     () => sessionStorage.getItem(STORAGE_ROOM_ID) || '',
   );
+  const [preferredRole, setPreferredRole] = useState<PlayerRole | 'random'>('random');
   const [connected, setConnected] = useState(false);
   const [roomView, setRoomView] = useState<ClientRoomView | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feeds, setFeeds] = useState<FeedItem[]>([]);
   const [syncLocked, setSyncLocked] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
+  const [manualTab, setManualTab] = useState<ManualCategory>('engine');
 
   const socketRef = useRef<TypedSocket | null>(null);
   const playerNameRef = useRef(playerName);
@@ -140,6 +147,7 @@ export default function App() {
     socketRef.current?.emit(SOCKET_EVENTS.ROOM_CREATE, {
       clientId,
       playerName: playerName.trim() || '船长',
+      preferredRole: preferredRole === 'random' ? undefined : preferredRole,
     });
   };
 
@@ -154,6 +162,17 @@ export default function App() {
       roomId: code,
       clientId,
       playerName: playerName.trim() || '船员',
+      preferredRole: preferredRole === 'random' ? undefined : preferredRole,
+    });
+  };
+
+  const selectLobbyRole = (role: PlayerRole | 'random') => {
+    if (!roomView) return;
+    setErrorMsg(null);
+    socketRef.current?.emit(SOCKET_EVENTS.ROOM_SELECT_ROLE, {
+      roomId: roomView.roomId,
+      clientId,
+      role,
     });
   };
 
@@ -183,6 +202,39 @@ export default function App() {
       clientId,
       controlId,
       actionType,
+    });
+  };
+
+  const radarDenoise = () => {
+    if (!roomView) return;
+    socketRef.current?.emit(SOCKET_EVENTS.GAME_RADAR_DENOISE, {
+      roomId: roomView.roomId,
+      clientId,
+    });
+  };
+
+  const radarStabilize = () => {
+    if (!roomView) return;
+    socketRef.current?.emit(SOCKET_EVENTS.GAME_RADAR_STABILIZE, {
+      roomId: roomView.roomId,
+      clientId,
+    });
+  };
+
+  const manualCrank = () => {
+    if (!roomView) return;
+    socketRef.current?.emit(SOCKET_EVENTS.GAME_MANUAL_CRANK, {
+      roomId: roomView.roomId,
+      clientId,
+    });
+  };
+
+  const calibrateAdjust = (delta: number) => {
+    if (!roomView) return;
+    socketRef.current?.emit(SOCKET_EVENTS.GAME_CALIBRATE_ADJUST, {
+      roomId: roomView.roomId,
+      clientId,
+      delta,
     });
   };
 
@@ -309,6 +361,43 @@ export default function App() {
               />
             </div>
 
+            <div className="space-y-1.5">
+              <label className="text-xs text-slate-400 block">
+                首选角色（不指定则随机分配，进房后也可在大厅切换）
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreferredRole('random')}
+                  className={`rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer text-left ${
+                    preferredRole === 'random'
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <div>🎲 随机分配</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">默认选项</div>
+                </button>
+                {ALL_ROLES.map((role) => (
+                  <button
+                    key={role}
+                    type="button"
+                    onClick={() => setPreferredRole(role)}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer text-left ${
+                      preferredRole === role
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <div>{ROLE_META[role].short}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {role === 'radar' ? '看故障/密报' : role === 'operator' ? '按 8 个开关' : '查动态手册'}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="grid sm:grid-cols-2 gap-3 pt-1">
               <button
                 type="button"
@@ -352,6 +441,59 @@ export default function App() {
               </div>
               <div className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${ROLE_META[roomView.selfRole].badgeClass}`}>
                 你的本局角色：{ROLE_META[roomView.selfRole].title}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>自由切换本局角色（可与 AI 机器人自动互换）</span>
+                <button
+                  type="button"
+                  onClick={() => selectLobbyRole('random')}
+                  className="text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                >
+                  🎲 随机换一个
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {ALL_ROLES.map((role) => {
+                  const occupant = roomView.players.find(
+                    (p) => p.clientId !== clientId && p.role === role,
+                  );
+                  const isMine = roomView.selfRole === role;
+                  const takenByHuman = Boolean(occupant && !occupant.isBot);
+                  return (
+                    <button
+                      key={role}
+                      type="button"
+                      disabled={isMine || takenByHuman}
+                      onClick={() => selectLobbyRole(role)}
+                      className={`rounded-xl border p-3 text-left transition ${
+                        isMine
+                          ? 'border-amber-400 bg-amber-500/15 text-amber-100'
+                          : takenByHuman
+                            ? 'border-slate-800 bg-slate-950/40 text-slate-500 opacity-60 cursor-not-allowed'
+                            : 'border-slate-700 bg-slate-950/80 hover:border-amber-400/70 text-slate-200 cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold">
+                        <span>{ROLE_META[role].title}</span>
+                        <span className="text-[11px] font-normal">
+                          {isMine
+                            ? '当前角色'
+                            : occupant
+                              ? occupant.isBot
+                                ? `与 ${occupant.name} 互换`
+                                : `被 ${occupant.name} 占用`
+                              : '空闲可选'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                        {ROLE_META[role].desc}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -480,7 +622,7 @@ export default function App() {
             {/* Shared HUD */}
             <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-xs font-bold text-amber-300">
                     {ACT_NAMES[roomView.act]}
                   </span>
@@ -489,6 +631,14 @@ export default function App() {
                   >
                     {ROLE_META[roomView.selfRole].title}
                   </span>
+                  <span className="px-2 py-1 rounded-lg bg-slate-800/80 text-xs font-mono text-orange-300">
+                    🔥 连击 x{roomView.comboCount}
+                  </span>
+                  {roomView.overclockLevel > 0 && (
+                    <span className="px-2 py-1 rounded-lg bg-violet-500/20 border border-violet-400/40 text-xs font-mono text-violet-200">
+                      ⚡ 超频 Lv.{roomView.overclockLevel}
+                    </span>
+                  )}
                 </div>
                 <div
                   className={`text-2xl font-black font-mono ${
@@ -620,7 +770,7 @@ export default function App() {
                 {roomView.radarAlerts.length > 0 && (
                   <div className="rounded-2xl border-2 border-rose-500 bg-rose-950/70 p-4 space-y-2">
                     <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
-                      🕵️ 雷达绝密防篡改警报（仅你可见）
+                      🕵️ 雷达绝密防篡改警报（仅你可见，手册员 C 不知情！）
                     </div>
                     {roomView.radarAlerts.map((alert) => (
                       <div key={alert.id} className="text-sm font-bold text-rose-100">
@@ -630,61 +780,164 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="rounded-2xl border border-cyan-500/40 bg-slate-900/80 p-5">
-                  <div className="text-xs text-cyan-300 font-bold mb-3">
-                    📡 实时故障雷达（口述图标/颜色与规则编号给手册员 C）
+                {roomView.radarNoiseLevel > 0 && (
+                  <div className="rounded-2xl border-2 border-amber-400 bg-amber-950/70 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-black text-amber-200">
+                        📡 雷达遭受电磁雪花干扰（当前干扰度：{roomView.radarNoiseLevel}%）
+                      </div>
+                      <div className="text-xs text-amber-300 mt-0.5">
+                        干扰度 ≥ 50% 时图标与波纹颜色会被遮蔽，快连续点击去噪！
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={radarDenoise}
+                      className="rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black px-4 py-2.5 text-sm cursor-pointer active:scale-95"
+                    >
+                      🧹 狂点去噪（-25%）
+                    </button>
                   </div>
-                  {roomView.activeCrisis ? (
-                    <div className="space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <span className="text-4xl">
-                            {ICON_META[roomView.activeCrisis.visualCue.icon].emoji}
-                          </span>
-                          <div>
-                            <div className="text-lg font-black flex items-center gap-2">
-                              <span
-                                className={`text-xs px-2 py-0.5 rounded font-bold ${
-                                  COLOR_META[roomView.activeCrisis.visualCue.waveColor].badgeClass
-                                }`}
-                              >
-                                {COLOR_META[roomView.activeCrisis.visualCue.waveColor].label}波纹
-                              </span>
-                              <span>
-                                {ICON_META[roomView.activeCrisis.visualCue.icon].label}警报
-                              </span>
-                            </div>
-                            <div className="text-xs text-slate-300 font-mono mt-0.5">
-                              仪表：{roomView.activeCrisis.visualCue.gaugeLabel} · 对应手册{' '}
-                              <span className="text-amber-300 font-bold">
-                                #{roomView.activeCrisis.ruleNumber}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-xs text-slate-400">故障倒计时</div>
-                          <div className="text-2xl font-black font-mono text-rose-400">
-                            {Math.max(
-                              0,
-                              Math.ceil(
-                                (roomView.activeCrisis.deadlineAt - roomView.serverNow) / 1000,
-                              ),
-                            )}
-                            s
-                          </div>
-                        </div>
-                      </div>
+                )}
 
-                      <div className="rounded-xl bg-slate-950/80 border border-slate-800 px-3.5 py-2.5 flex items-center justify-between text-xs">
-                        <span>
-                          当前修复进度：第 {roomView.activeCrisis.currentStepIndex} /{' '}
-                          {roomView.activeCrisis.totalSteps} 步
-                        </span>
-                        <span className="text-rose-300">
-                          超时惩罚：-{roomView.activeCrisis.damageOnFail}% 船体
-                        </span>
-                      </div>
+                <div className="rounded-2xl border border-cyan-500/40 bg-slate-900/80 p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-cyan-300 font-bold">
+                      📡 实时故障雷达（请向手册员 C 口述【分舱 + 图标 + 颜色 + 仪表】）
+                    </div>
+                    {(() => {
+                      const cdLeft = roomView.radarStabilizeCooldownUntil
+                        ? Math.max(
+                            0,
+                            Math.ceil((roomView.radarStabilizeCooldownUntil - roomView.serverNow) / 1000),
+                          )
+                        : 0;
+                      const disabled =
+                        cdLeft > 0 ||
+                        roomView.sharedPower < 20 ||
+                        roomView.activeCrises.length === 0;
+                      return (
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={radarStabilize}
+                          className="rounded-lg border border-cyan-400/50 bg-cyan-950/70 hover:bg-cyan-900/70 disabled:opacity-40 px-3 py-1.5 text-xs font-bold text-cyan-200 cursor-pointer"
+                        >
+                          {cdLeft > 0
+                            ? `🛡️ 紧急稳压冷却 (${cdLeft}s)`
+                            : '🛡️ 紧急稳压（全故障 +4s / 耗电20%）'}
+                        </button>
+                      );
+                    })()}
+                  </div>
+
+                  {roomView.activeCrises.length > 0 ? (
+                    <div className="space-y-3">
+                      {roomView.activeCrises.map((crisis) => {
+                        const isMasked = roomView.radarNoiseLevel >= 50;
+                        const remainSec = Math.max(
+                          0,
+                          Math.ceil((crisis.deadlineAt - roomView.serverNow) / 1000),
+                        );
+                        if (crisis.kind === 'calibration' && crisis.calibration) {
+                          const cal = crisis.calibration;
+                          return (
+                            <div
+                              key={crisis.crisisId}
+                              className="rounded-xl border-2 border-sky-400/60 bg-slate-950/90 p-4 space-y-3"
+                            >
+                              <div className="flex items-center justify-between">
+                                <div className="text-sm font-black text-sky-300">
+                                  🎛️ 双人盲调校准（操作手 B 看不到数值，快喊左/右！）
+                                </div>
+                                <span className="font-mono font-black text-lg text-rose-400">
+                                  {remainSec}s
+                                </span>
+                              </div>
+                              <div className="relative h-7 rounded-lg bg-slate-900 border border-slate-700 overflow-hidden">
+                                <div
+                                  className="absolute top-0 bottom-0 bg-emerald-500/35 border-x border-emerald-400"
+                                  style={{
+                                    left: `${cal.targetMin}%`,
+                                    width: `${cal.targetMax - cal.targetMin}%`,
+                                  }}
+                                />
+                                <div
+                                  className={`absolute top-0 bottom-0 w-2 -ml-1 transition-all ${
+                                    cal.inZone ? 'bg-emerald-300' : 'bg-amber-400'
+                                  }`}
+                                  style={{ left: `${cal.currentValue}%` }}
+                                />
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between text-xs font-mono">
+                                <span>
+                                  当前值：<strong className="text-amber-300">{cal.currentValue}</strong> ·
+                                  目标绿区：<strong className="text-emerald-300">{cal.targetMin} ~ {cal.targetMax}</strong>
+                                </span>
+                                <span className={cal.inZone ? 'text-emerald-300 font-bold' : 'text-amber-300'}>
+                                  {cal.inZone
+                                    ? `✅ 已入区！稳住 (${Math.round(cal.progress * 100)}%)`
+                                    : cal.currentValue < cal.targetMin
+                                      ? '👉 偏低，喊操作手往右 (+)'
+                                      : '👈 偏高，喊操作手往左 (-)'}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={crisis.crisisId}
+                            className="rounded-xl border border-slate-800 bg-slate-950/90 p-4 space-y-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-3">
+                                <span className="text-4xl">
+                                  {isMasked ? '📺' : ICON_META[crisis.visualCue.icon].emoji}
+                                </span>
+                                <div>
+                                  <div className="text-base font-black flex flex-wrap items-center gap-2">
+                                    <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-cyan-200">
+                                      {CATEGORY_META[crisis.category].emoji} {CATEGORY_META[crisis.category].label}
+                                    </span>
+                                    <span
+                                      className={`text-xs px-2 py-0.5 rounded font-bold ${
+                                        isMasked
+                                          ? 'bg-slate-700 text-slate-300'
+                                          : COLOR_META[crisis.visualCue.waveColor].badgeClass
+                                      }`}
+                                    >
+                                      {isMasked
+                                        ? '信号雪花遮蔽'
+                                        : `${COLOR_META[crisis.visualCue.waveColor].label}波纹`}
+                                    </span>
+                                    <span>
+                                      {isMasked ? '???' : `${ICON_META[crisis.visualCue.icon].label}警报`}
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-slate-300 font-mono mt-0.5">
+                                    仪表：{isMasked ? '???' : crisis.visualCue.gaugeLabel} ·
+                                    当前血量 {roomView.shipHealth}% / 电力 {roomView.sharedPower}%
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <div className="text-xs text-slate-400">故障倒计时</div>
+                                <div className="text-2xl font-black font-mono text-rose-400">
+                                  {remainSec}s
+                                </div>
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2 flex items-center justify-between text-xs">
+                              <span>
+                                修复进度：第 {crisis.currentStepIndex} / {crisis.totalSteps} 步
+                              </span>
+                              <span className="text-rose-300">超时惩罚：-{crisis.damageOnFail}% 船体</span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="py-6 text-center text-sm text-slate-400">
@@ -697,47 +950,100 @@ export default function App() {
 
             {/* ROLE B: OPERATOR */}
             {roomView.phase === 'PLAYING' && roomView.selfRole === 'operator' && (
-              <div className="rounded-2xl border border-amber-500/40 bg-slate-900/80 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs text-amber-300 font-bold">
-                    🎛️ 8 键工业控制台（按队友指挥执行动作）
-                  </div>
-                  <div className="text-[11px] text-slate-400">按错：-25% 电力，-5% 船体</div>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {roomView.panelControls.map((ctrl) => {
-                    const color = COLOR_META[ctrl.color];
-                    const icon = ICON_META[ctrl.icon];
-                    const validActions = VALID_ACTIONS_BY_CONTROL_TYPE[ctrl.controlType];
-                    return (
-                      <div
-                        key={ctrl.id}
-                        className={`rounded-xl border-2 p-3 flex flex-col justify-between gap-2.5 ${color.cardClass}`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-2xl">{icon.emoji}</span>
-                          <span className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${color.badgeClass}`}>
-                            {color.label}
-                          </span>
+              <div className="space-y-3">
+                {roomView.operatorCalibration && (
+                  <div className="rounded-2xl border-2 border-sky-400 bg-sky-950/50 p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-sm font-black text-sky-200">
+                          🎛️ {roomView.operatorCalibration.label}（你看不到目标值，听雷达员 A 喊左/右！）
                         </div>
-                        <div className="text-xs text-slate-200 font-semibold">
-                          {icon.label} · {CONTROL_TYPE_LABELS[ctrl.controlType]}
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                          {validActions.map((act) => (
-                            <button
-                              key={act}
-                              type="button"
-                              onClick={() => operateControl(ctrl.id, act)}
-                              className="w-full rounded-lg bg-slate-950/80 hover:bg-slate-900 border border-slate-700 py-1.5 text-xs font-bold text-slate-100 cursor-pointer active:scale-95"
-                            >
-                              {ACTION_LABELS[act]}
-                            </button>
-                          ))}
+                        <div className="text-xs text-sky-300 mt-0.5">
+                          剩余时间{' '}
+                          {Math.max(
+                            0,
+                            Math.ceil((roomView.operatorCalibration.deadlineAt - roomView.serverNow) / 1000),
+                          )}
+                          s · {roomView.operatorCalibration.inZone ? '✅ 雷达反馈：已入区，停住别动！' : '⏳ 尚未校准到位'}
                         </div>
                       </div>
-                    );
-                  })}
+                      <div className="text-lg font-black font-mono text-amber-300">
+                        {Math.round(roomView.operatorCalibration.progress * 100)}%
+                      </div>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-slate-900 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-400 transition-all"
+                        style={{ width: `${Math.round(roomView.operatorCalibration.progress * 100)}%` }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-4 gap-2">
+                      {[-10, -3, 3, 10].map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          onClick={() => calibrateAdjust(delta)}
+                          className="rounded-xl border border-sky-400/50 bg-slate-900 hover:bg-slate-800 py-2.5 text-sm font-black text-sky-200 cursor-pointer active:scale-95"
+                        >
+                          {delta > 0 ? `+${delta} 往右` : `${delta} 往左`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-amber-500/40 bg-slate-900/80 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs text-amber-300 font-bold">
+                      🎛️ 8 键工业控制台（按队友指挥执行；前 4 个为第一排）
+                    </div>
+                    <div className="text-[11px] text-slate-400">按错：-25% 电力，-5% 船体</div>
+                  </div>
+                  <div className="space-y-3">
+                    {[
+                      { label: '第一排（1~4 号位）', items: roomView.panelControls.slice(0, 4) },
+                      { label: '第二排（5~8 号位）', items: roomView.panelControls.slice(4, 8) },
+                    ].map((row) => (
+                      <div key={row.label} className="space-y-1.5">
+                        <div className="text-[11px] font-mono text-slate-400">{row.label}</div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          {row.items.map((ctrl) => {
+                            const color = COLOR_META[ctrl.color];
+                            const icon = ICON_META[ctrl.icon];
+                            const validActions = VALID_ACTIONS_BY_CONTROL_TYPE[ctrl.controlType];
+                            return (
+                              <div
+                                key={ctrl.id}
+                                className={`rounded-xl border-2 p-3 flex flex-col justify-between gap-2.5 ${color.cardClass}`}
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="text-2xl">{icon.emoji}</span>
+                                  <span className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${color.badgeClass}`}>
+                                    {color.label}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-slate-200 font-semibold">
+                                  {icon.label} · {CONTROL_TYPE_LABELS[ctrl.controlType]}
+                                </div>
+                                <div className="flex flex-col gap-1.5">
+                                  {validActions.map((act) => (
+                                    <button
+                                      key={act}
+                                      type="button"
+                                      onClick={() => operateControl(ctrl.id, act)}
+                                      className="w-full rounded-lg bg-slate-950/80 hover:bg-slate-900 border border-slate-700 py-1.5 text-xs font-bold text-slate-100 cursor-pointer active:scale-95"
+                                    >
+                                      {ACTION_LABELS[act]}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
@@ -745,56 +1051,134 @@ export default function App() {
             {/* ROLE C: MANUAL */}
             {roomView.phase === 'PLAYING' && roomView.selfRole === 'manual' && (
               <div className="relative rounded-2xl border border-emerald-500/40 bg-slate-900/80 p-4 space-y-3 overflow-hidden">
-                <div className="text-xs text-emerald-300 font-bold">
-                  📖 拼夕夕号应急维修手册（根据雷达员 A 报出的特征查找对应操作）
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs text-emerald-300 font-bold">
+                    📖 拼夕夕号应急维修手册（共 9 条规则，按分舱翻页查找）
+                  </div>
+                  <div className="flex gap-1.5">
+                    {MANUAL_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setManualTab(cat)}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer border ${
+                          manualTab === cat
+                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {CATEGORY_META[cat].emoji} {CATEGORY_META[cat].label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {roomView.isManualBlackout && (
-                  <div className="absolute inset-0 z-20 bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center space-y-2">
+                  <div className="absolute inset-0 z-20 bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center space-y-4">
                     <div className="text-4xl">🔌</div>
                     <div className="text-lg font-black text-rose-400">电力跌破 30% · 手册断电黑屏！</div>
                     <div className="text-sm text-slate-300 font-mono">
-                      预计 {blackoutRemainingSec} 秒后恢复供电…
+                      预计 {blackoutRemainingSec} 秒后自动恢复（可手摇提前通电）
                     </div>
+                    <button
+                      type="button"
+                      onClick={manualCrank}
+                      className="rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black px-6 py-3.5 text-sm cursor-pointer active:scale-95"
+                    >
+                      ⚡ 狂点手摇发电！（-0.6s 黑屏 / +4% 电力）
+                    </button>
                   </div>
                 )}
 
-                <div className="grid sm:grid-cols-2 gap-3">
-                  {roomView.manualRules.map((rule) => (
-                    <div
-                      key={rule.ruleId}
-                      className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-mono font-bold text-amber-300">
-                          #{rule.ruleNumber} {rule.title}
-                        </span>
-                        <span className="text-slate-300">
-                          {ICON_META[rule.visualCue.icon].emoji}{' '}
-                          {COLOR_META[rule.visualCue.waveColor].label}波 ·{' '}
-                          {rule.visualCue.gaugeLabel}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {rule.steps.map((step, idx) => (
-                          <div
-                            key={`${rule.ruleId}_${idx}`}
-                            className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs flex items-center gap-1"
-                          >
-                            <span className="text-slate-400 font-mono">{idx + 1}.</span>
-                            <span>{ICON_META[step.icon].emoji}</span>
-                            <span className="font-semibold">
-                              {COLOR_META[step.color].label}
-                              {ICON_META[step.icon].label}
-                            </span>
-                            <span className="text-amber-300">
-                              [{ACTION_LABELS[step.actionType]}]
-                            </span>
+                <div className="grid sm:grid-cols-1 gap-3">
+                  {roomView.manualRules
+                    .filter((rule) => rule.category === manualTab)
+                    .map((rule) => (
+                      <div
+                        key={rule.ruleId}
+                        className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-mono font-bold text-amber-300">
+                            {rule.title}
+                          </span>
+                          <span className="text-slate-200 font-semibold">
+                            {ICON_META[rule.visualCue.icon].emoji}{' '}
+                            {COLOR_META[rule.visualCue.waveColor].label}波 ·{' '}
+                            {ICON_META[rule.visualCue.icon].label} ·{' '}
+                            {rule.visualCue.gaugeLabel}
+                          </span>
+                        </div>
+
+                        {rule.condition ? (
+                          <div className="space-y-2 text-xs">
+                            <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-2 space-y-1.5">
+                              <div className="text-emerald-300 font-semibold">
+                                ✅ 若「{rule.condition.description}」：
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {rule.steps.map((step, idx) => (
+                                  <div
+                                    key={`${rule.ruleId}_t_${idx}`}
+                                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 flex items-center gap-1"
+                                  >
+                                    <span className="text-slate-400 font-mono">{idx + 1}.</span>
+                                    <span>{ICON_META[step.icon].emoji}</span>
+                                    <span className="font-semibold">
+                                      {COLOR_META[step.color].label}
+                                      {ICON_META[step.icon].label}
+                                    </span>
+                                    <span className="text-amber-300">
+                                      [{ACTION_LABELS[step.actionType]}]
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-2 space-y-1.5">
+                              <div className="text-amber-300 font-semibold">❌ 否则：</div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {rule.condition.altSteps.map((step, idx) => (
+                                  <div
+                                    key={`${rule.ruleId}_f_${idx}`}
+                                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 flex items-center gap-1"
+                                  >
+                                    <span className="text-slate-400 font-mono">{idx + 1}.</span>
+                                    <span>{ICON_META[step.icon].emoji}</span>
+                                    <span className="font-semibold">
+                                      {COLOR_META[step.color].label}
+                                      {ICON_META[step.icon].label}
+                                    </span>
+                                    <span className="text-amber-300">
+                                      [{ACTION_LABELS[step.actionType]}]
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
                           </div>
-                        ))}
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {rule.steps.map((step, idx) => (
+                              <div
+                                key={`${rule.ruleId}_${idx}`}
+                                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs flex items-center gap-1"
+                              >
+                                <span className="text-slate-400 font-mono">{idx + 1}.</span>
+                                <span>{ICON_META[step.icon].emoji}</span>
+                                <span className="font-semibold">
+                                  {COLOR_META[step.color].label}
+                                  {ICON_META[step.icon].label}
+                                </span>
+                                <span className="text-amber-300">
+                                  [{ACTION_LABELS[step.actionType]}]
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    ))}
                 </div>
               </div>
             )}

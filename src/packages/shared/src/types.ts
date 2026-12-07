@@ -63,6 +63,21 @@ export const VALID_ACTIONS_BY_CONTROL_TYPE: Record<ControlType, readonly ActionT
   valve: ['rotate_cw'],
 };
 
+export type ManualCategory = 'engine' | 'life_support' | 'circuit';
+
+export const MANUAL_CATEGORIES: readonly ManualCategory[] = [
+  'engine',
+  'life_support',
+  'circuit',
+] as const;
+
+export type RuleConditionType =
+  | 'SHIP_HEALTH_GT_60'
+  | 'SHARED_POWER_GTE_60'
+  | 'RED_IN_TOP_ROW';
+
+export type CrisisKind = 'sequence' | 'calibration';
+
 export type GamePhase = 'LOBBY' | 'PLAYING' | 'SYNC_RELEASE' | 'RESULT';
 
 export type GameAct = 1 | 2 | 3 | 4;
@@ -130,12 +145,20 @@ export interface CrisisStep {
   actionType: ActionType;
 }
 
+export interface RuleCondition {
+  type: RuleConditionType;
+  description: string;
+  altSteps: CrisisStep[];
+}
+
 export interface ManualRule {
   ruleId: string;
   ruleNumber: number;
+  category: ManualCategory;
   title: string;
   visualCue: CrisisVisualCue;
   steps: CrisisStep[];
+  condition?: RuleCondition;
   isCorrupted: boolean;
   corruptedSteps?: CrisisStep[];
 }
@@ -143,32 +166,59 @@ export interface ManualRule {
 export interface ClientManualRule {
   ruleId: string;
   ruleNumber: number;
+  category: ManualCategory;
   title: string;
   visualCue: CrisisVisualCue;
   steps: CrisisStep[];
+  condition?: RuleCondition;
+}
+
+export interface CalibrationData {
+  currentValue: number;
+  targetMin: number;
+  targetMax: number;
+  holdAccumulatedMs: number;
+  requiredHoldMs: number;
+  progress: number;
+  inZone: boolean;
+}
+
+export interface ClientOperatorCalibration {
+  crisisId: string;
+  label: string;
+  progress: number;
+  inZone: boolean;
+  deadlineAt: number;
+  damageOnFail: number;
 }
 
 export interface ActiveCrisis {
   crisisId: string;
+  kind: CrisisKind;
   ruleId: string;
   ruleNumber: number;
+  ruleTitle: string;
+  category: ManualCategory;
   visualCue: CrisisVisualCue;
   steps: CrisisStep[];
   currentStepIndex: number;
   startedAt: number;
   deadlineAt: number;
   damageOnFail: number;
+  calibration?: CalibrationData;
 }
 
 export interface ClientActiveCrisis {
   crisisId: string;
-  ruleNumber: number;
+  kind: CrisisKind;
+  category: ManualCategory;
   visualCue: CrisisVisualCue;
   totalSteps: number;
   currentStepIndex: number;
   startedAt: number;
   deadlineAt: number;
   damageOnFail: number;
+  calibration?: CalibrationData;
 }
 
 export interface DisruptEvent {
@@ -207,6 +257,10 @@ export type ActionLogType =
   | 'OP_WRONG'
   | 'CRISIS_RESOLVED'
   | 'CRISIS_TIMEOUT'
+  | 'CALIBRATION_SOLVED'
+  | 'OVERCLOCK'
+  | 'RADAR_STABILIZE'
+  | 'MANUAL_CRANK'
   | 'BLACKOUT_TRIGGERED'
   | 'DISRUPT_TRIGGERED'
   | 'SYNC_START'
@@ -259,10 +313,14 @@ export interface RoomState {
   shipHealth: number;
   sharedPower: number;
   manualBlackoutUntil: number | null;
+  radarNoiseLevel: number;
+  radarStabilizeCooldownUntil: number | null;
+  comboCount: number;
+  overclockLevel: number;
   players: Player[];
   panelControls: ControlItem[];
   manualRules: ManualRule[];
-  activeCrisis: ActiveCrisis | null;
+  activeCrises: ActiveCrisis[];
   activeDisrupt: DisruptEvent | null;
   radarAlerts: RadarAlert[];
   syncWindow: SyncWindow | null;
@@ -284,10 +342,15 @@ export interface ClientRoomView {
   sharedPower: number;
   manualBlackoutUntil: number | null;
   isManualBlackout: boolean;
+  radarNoiseLevel: number;
+  radarStabilizeCooldownUntil: number | null;
+  comboCount: number;
+  overclockLevel: number;
   players: Player[];
   panelControls: ControlItem[];
   manualRules: ClientManualRule[];
-  activeCrisis: ClientActiveCrisis | null;
+  activeCrises: ClientActiveCrisis[];
+  operatorCalibration: ClientOperatorCalibration | null;
   activeDisrupt: DisruptEvent | null;
   radarAlerts: RadarAlert[];
   syncWindow: SyncWindow | null;

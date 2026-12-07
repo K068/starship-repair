@@ -4,7 +4,9 @@ import {
   MAX_PLAYERS,
   ROOM_ID_LENGTH,
   rotateRole,
+  type ClientActiveCrisis,
   type ClientManualRule,
+  type ClientOperatorCalibration,
   type ClientRoomView,
   type Player,
   type PlayerRole,
@@ -77,30 +79,46 @@ export class RoomManager {
     return trimmed;
   }
 
-  private pickAvailableRole(room: RoomState): PlayerRole {
+  private pickRandom<T>(items: readonly T[]): T {
+    return items[Math.floor(Math.random() * items.length)];
+  }
+
+  private isValidRole(role: unknown): role is PlayerRole {
+    return typeof role === 'string' && (ALL_ROLES as readonly string[]).includes(role);
+  }
+
+  private pickAvailableRole(room: RoomState, preferredRole?: PlayerRole): PlayerRole {
     const usedRoles = new Set(room.players.map((player) => player.role));
-    const available = ALL_ROLES.find((role) => !usedRoles.has(role));
-    if (!available) {
+    const available = ALL_ROLES.filter((role) => !usedRoles.has(role));
+    if (available.length === 0) {
       throw new RoomError('ROOM_FULL', '房间人数已满');
     }
-    return available;
+    if (preferredRole && this.isValidRole(preferredRole) && available.includes(preferredRole)) {
+      return preferredRole;
+    }
+    return this.pickRandom(available);
   }
 
   createRoom(
     clientId: string,
     playerName: string,
     socketId: string,
+    preferredRole?: PlayerRole,
   ): { room: RoomState; player: Player } {
     const normalizedClientId = this.normalizeClientId(clientId);
     const normalizedName = this.normalizeName(playerName);
     const now = Date.now();
     const roomId = this.generateRoomId();
+    const assignedRole =
+      preferredRole && this.isValidRole(preferredRole)
+        ? preferredRole
+        : this.pickRandom(ALL_ROLES);
 
     const host: Player = {
       clientId: normalizedClientId,
       socketId,
       name: normalizedName,
-      role: ALL_ROLES[0],
+      role: assignedRole,
       isHost: true,
       isReady: false,
       isBot: false,
@@ -118,10 +136,14 @@ export class RoomManager {
       shipHealth: 100,
       sharedPower: 100,
       manualBlackoutUntil: null,
+      radarNoiseLevel: 0,
+      radarStabilizeCooldownUntil: null,
+      comboCount: 0,
+      overclockLevel: 0,
       players: [host],
       panelControls: [],
       manualRules: [],
-      activeCrisis: null,
+      activeCrises: [],
       activeDisrupt: null,
       radarAlerts: [],
       syncWindow: null,
@@ -142,6 +164,7 @@ export class RoomManager {
     clientId: string,
     playerName: string,
     socketId: string,
+    preferredRole?: PlayerRole,
   ): { room: RoomState; player: Player; reconnected: boolean } {
     const normalizedRoomId = roomId.trim().toUpperCase();
     const normalizedClientId = this.normalizeClientId(clientId);
@@ -177,7 +200,7 @@ export class RoomManager {
       clientId: normalizedClientId,
       socketId,
       name: normalizedName,
-      role: this.pickAvailableRole(room),
+      role: this.pickAvailableRole(room, preferredRole),
       isHost: false,
       isReady: false,
       isBot: false,
@@ -209,6 +232,66 @@ export class RoomManager {
     }
 
     player.isReady = !player.isReady;
+    room.updatedAt = Date.now();
+    return room;
+  }
+
+  selectRole(roomId: string, clientId: string, targetRole: PlayerRole | 'random'): RoomState {
+    const normalizedRoomId = roomId.trim().toUpperCase();
+    const room = this.rooms.get(normalizedRoomId);
+    if (!room) {
+      throw new RoomError('ROOM_NOT_FOUND', `房间 ${normalizedRoomId} 不存在`);
+    }
+    if (room.phase !== 'LOBBY') {
+      throw new RoomError('INVALID_PHASE', '仅在大厅阶段可切换角色');
+    }
+
+    const player = room.players.find((item) => item.clientId === clientId);
+    if (!player) {
+      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+    }
+
+    let resolvedRole: PlayerRole;
+    if (targetRole === 'random') {
+      const candidates = ALL_ROLES.filter(
+        (role) =>
+          !room.players.some(
+            (other) => other.clientId !== clientId && !other.isBot && other.role === role,
+          ),
+      );
+      const otherCandidates = candidates.filter((role) => role !== player.role);
+      resolvedRole =
+        otherCandidates.length > 0
+          ? this.pickRandom(otherCandidates)
+          : this.pickRandom(candidates);
+    } else {
+      if (!this.isValidRole(targetRole)) {
+        throw new RoomError('INVALID_PAYLOAD', '无效的角色类型');
+      }
+      resolvedRole = targetRole;
+    }
+
+    if (player.role === resolvedRole) {
+      return room;
+    }
+
+    const occupant = room.players.find(
+      (other) => other.clientId !== clientId && other.role === resolvedRole,
+    );
+    if (!occupant) {
+      player.role = resolvedRole;
+    } else if (occupant.isBot) {
+      const previousRole = player.role;
+      player.role = resolvedRole;
+      occupant.role = previousRole;
+      occupant.name = BOT_NAME_BY_ROLE[previousRole];
+    } else {
+      throw new RoomError(
+        'ROLE_TAKEN',
+        `该角色已被 ${occupant.name} 占用，请让对方先切换或选择其他角色`,
+      );
+    }
+
     room.updatedAt = Date.now();
     return room;
   }
@@ -335,25 +418,51 @@ export class RoomManager {
         ? room.manualRules.map((rule) => ({
             ruleId: rule.ruleId,
             ruleNumber: rule.ruleNumber,
+            category: rule.category,
             title: rule.title,
             visualCue: rule.visualCue,
             steps: rule.isCorrupted && rule.corruptedSteps ? rule.corruptedSteps : rule.steps,
+            condition: rule.condition,
           }))
         : [];
 
-    const activeCrisis =
-      viewer.role === 'radar' && room.activeCrisis
+    const activeCrises: ClientActiveCrisis[] =
+      viewer.role === 'radar'
+        ? room.activeCrises.map((crisis) => ({
+            crisisId: crisis.crisisId,
+            kind: crisis.kind,
+            category: crisis.category,
+            visualCue: crisis.visualCue,
+            totalSteps: crisis.steps.length,
+            currentStepIndex: crisis.currentStepIndex,
+            startedAt: crisis.startedAt,
+            deadlineAt: crisis.deadlineAt,
+            damageOnFail: crisis.damageOnFail,
+            calibration: crisis.calibration,
+          }))
+        : [];
+
+    const calCrisis =
+      viewer.role === 'operator'
+        ? room.activeCrises.find((crisis) => crisis.kind === 'calibration' && crisis.calibration)
+        : undefined;
+
+    const operatorCalibration: ClientOperatorCalibration | null =
+      calCrisis && calCrisis.calibration
         ? {
-            crisisId: room.activeCrisis.crisisId,
-            ruleNumber: room.activeCrisis.ruleNumber,
-            visualCue: room.activeCrisis.visualCue,
-            totalSteps: room.activeCrisis.steps.length,
-            currentStepIndex: room.activeCrisis.currentStepIndex,
-            startedAt: room.activeCrisis.startedAt,
-            deadlineAt: room.activeCrisis.deadlineAt,
-            damageOnFail: room.activeCrisis.damageOnFail,
+            crisisId: calCrisis.crisisId,
+            label: calCrisis.ruleTitle,
+            progress: calCrisis.calibration.progress,
+            inZone: calCrisis.calibration.inZone,
+            deadlineAt: calCrisis.deadlineAt,
+            damageOnFail: calCrisis.damageOnFail,
           }
         : null;
+
+    const visibleDisrupt =
+      room.activeDisrupt?.type === 'FAKE_MANUAL_RULE' && viewer.role !== 'radar'
+        ? null
+        : room.activeDisrupt;
 
     const radarAlerts = viewer.role === 'radar' ? room.radarAlerts : [];
     const isManualBlackout = room.manualBlackoutUntil !== null && now < room.manualBlackoutUntil;
@@ -370,11 +479,17 @@ export class RoomManager {
       sharedPower: room.sharedPower,
       manualBlackoutUntil: room.manualBlackoutUntil,
       isManualBlackout,
+      radarNoiseLevel: viewer.role === 'radar' ? room.radarNoiseLevel : 0,
+      radarStabilizeCooldownUntil:
+        viewer.role === 'radar' ? room.radarStabilizeCooldownUntil : null,
+      comboCount: room.comboCount,
+      overclockLevel: room.overclockLevel,
       players: room.players,
       panelControls,
       manualRules,
-      activeCrisis,
-      activeDisrupt: room.activeDisrupt,
+      activeCrises,
+      operatorCalibration,
+      activeDisrupt: visibleDisrupt,
       radarAlerts,
       syncWindow: room.syncWindow,
       actionLogs: room.actionLogs,

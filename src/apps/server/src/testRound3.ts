@@ -15,6 +15,7 @@ import {
   type ServerToClientEvents,
 } from '@starship/shared';
 import { LLM_TIMEOUT_MS, generateBattleReport } from './aiService.js';
+import { RoomError, RoomManager } from './roomManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,6 +81,10 @@ function createSampleRoom(): RoomState {
     shipHealth: 55,
     sharedPower: 75,
     manualBlackoutUntil: null,
+    radarNoiseLevel: 0,
+    radarStabilizeCooldownUntil: null,
+    comboCount: 2,
+    overclockLevel: 1,
     players: [
       {
         clientId: 'p1',
@@ -141,7 +146,7 @@ function createSampleRoom(): RoomState {
     ],
     panelControls: [],
     manualRules: [],
-    activeCrisis: null,
+    activeCrises: [],
     activeDisrupt: null,
     radarAlerts: [],
     syncWindow: null,
@@ -334,6 +339,14 @@ async function testBotEndToEnd(): Promise<void> {
     socket.emit(SOCKET_EVENTS.ROOM_ADD_BOT, { roomId, clientId: 'human-captain' });
     await waitFor(() => latestView?.players.length === 3, 'bot re-added to 3/3');
 
+    // Switch human to radar via room:select_role (swaps with bot if needed) so Bot B operates controls
+    socket.emit(SOCKET_EVENTS.ROOM_SELECT_ROLE, {
+      roomId,
+      clientId: 'human-captain',
+      role: 'radar',
+    });
+    await waitFor(() => latestView?.selfRole === 'radar', 'human selected radar role');
+
     socket.emit(SOCKET_EVENTS.ROOM_TOGGLE_READY, { roomId, clientId: 'human-captain' });
     await waitFor(
       () => latestView?.players.every((p) => p.isReady),
@@ -396,7 +409,49 @@ async function testBotEndToEnd(): Promise<void> {
   }
 }
 
+function testRoleSelectionAndRandomDefault(): void {
+  const manager = new RoomManager();
+
+  // 1. Without preferredRole, host role should be randomly distributed (not hardcoded to 1 role)
+  const observedHostRoles = new Set<string>();
+  for (let i = 0; i < 40; i += 1) {
+    const { player } = manager.createRoom(`rand_${i}`, `P${i}`, `sock_${i}`);
+    observedHostRoles.add(player.role);
+  }
+  assert.ok(
+    observedHostRoles.size >= 2,
+    `Expected random default roles across 40 rooms, got only: ${Array.from(observedHostRoles).join(',')}`,
+  );
+
+  // 2. Preferred role on create & join + selectRole free/bot-swap/human-taken
+  const { room } = manager.createRoom('u1', 'Alice', 's1', 'operator');
+  assert.equal(room.players[0].role, 'operator');
+
+  const { player: p2 } = manager.joinRoom(room.roomId, 'u2', 'Bob', 's2', 'manual');
+  assert.equal(p2.role, 'manual');
+
+  // Switch u2 to unoccupied 'radar'
+  manager.selectRole(room.roomId, 'u2', 'radar');
+  assert.equal(p2.role, 'radar');
+
+  // Trying to take u1's human-occupied 'operator' must fail with ROLE_TAKEN
+  assert.throws(
+    () => manager.selectRole(room.roomId, 'u2', 'operator'),
+    (err: unknown) => err instanceof RoomError && err.code === 'ROLE_TAKEN',
+  );
+
+  // Add bot (takes remaining 'manual'), then u1 swaps with bot to become 'manual'
+  const { bot } = manager.addBot(room.roomId, 'u1');
+  assert.equal(bot.role, 'manual');
+  manager.selectRole(room.roomId, 'u1', 'manual');
+  assert.equal(room.players[0].role, 'manual');
+  assert.equal(bot.role, 'operator');
+
+  console.log('[r3] Test 0 (Random default & role selection/swap) passed');
+}
+
 async function main(): Promise<void> {
+  testRoleSelectionAndRandomDefault();
   const sampleRoom = createSampleRoom();
   await testNoKeyFallback(sampleRoom);
   await testTimeoutFallback(sampleRoom);

@@ -1,14 +1,19 @@
-import type { ActionType, ClientRoomView, SfxType } from './types.js';
+import type { ActionType, ClientRoomView, PlayerRole, SfxType } from './types.js';
 
 export const SOCKET_EVENTS = {
   ROOM_CREATE: 'room:create',
   ROOM_JOIN: 'room:join',
   ROOM_TOGGLE_READY: 'room:toggle_ready',
+  ROOM_SELECT_ROLE: 'room:select_role',
   ROOM_ADD_BOT: 'room:add_bot',
   ROOM_REMOVE_BOT: 'room:remove_bot',
   ROOM_START_GAME: 'room:start_game',
   ROOM_REMATCH: 'room:rematch',
   GAME_OPERATE_CONTROL: 'game:operate_control',
+  GAME_RADAR_DENOISE: 'game:radar_denoise',
+  GAME_RADAR_STABILIZE: 'game:radar_stabilize',
+  GAME_MANUAL_CRANK: 'game:manual_crank',
+  GAME_CALIBRATE_ADJUST: 'game:calibrate_adjust',
   GAME_SYNC_HOLD_START: 'game:sync_hold_start',
   GAME_SYNC_HOLD_END: 'game:sync_hold_end',
   ROOM_JOINED: 'room:joined',
@@ -22,17 +27,25 @@ export type SocketEventName = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS]
 export interface RoomCreatePayload {
   clientId: string;
   playerName: string;
+  preferredRole?: PlayerRole;
 }
 
 export interface RoomJoinPayload {
   roomId: string;
   clientId: string;
   playerName: string;
+  preferredRole?: PlayerRole;
 }
 
 export interface RoomToggleReadyPayload {
   roomId: string;
   clientId: string;
+}
+
+export interface RoomSelectRolePayload {
+  roomId: string;
+  clientId: string;
+  role: PlayerRole | 'random';
 }
 
 export interface RoomBotPayload {
@@ -56,6 +69,22 @@ export interface GameOperateControlPayload {
   clientId: string;
   controlId: string;
   actionType: ActionType;
+}
+
+export interface GameRadarActionPayload {
+  roomId: string;
+  clientId: string;
+}
+
+export interface GameManualCrankPayload {
+  roomId: string;
+  clientId: string;
+}
+
+export interface GameCalibrateAdjustPayload {
+  roomId: string;
+  clientId: string;
+  delta: number;
 }
 
 export interface GameSyncHoldPayload {
@@ -86,11 +115,16 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.ROOM_CREATE]: (payload: RoomCreatePayload) => void;
   [SOCKET_EVENTS.ROOM_JOIN]: (payload: RoomJoinPayload) => void;
   [SOCKET_EVENTS.ROOM_TOGGLE_READY]: (payload: RoomToggleReadyPayload) => void;
+  [SOCKET_EVENTS.ROOM_SELECT_ROLE]: (payload: RoomSelectRolePayload) => void;
   [SOCKET_EVENTS.ROOM_ADD_BOT]: (payload: RoomBotPayload) => void;
   [SOCKET_EVENTS.ROOM_REMOVE_BOT]: (payload: RoomBotPayload) => void;
   [SOCKET_EVENTS.ROOM_START_GAME]: (payload: RoomStartGamePayload) => void;
   [SOCKET_EVENTS.ROOM_REMATCH]: (payload: RoomRematchPayload) => void;
   [SOCKET_EVENTS.GAME_OPERATE_CONTROL]: (payload: GameOperateControlPayload) => void;
+  [SOCKET_EVENTS.GAME_RADAR_DENOISE]: (payload: GameRadarActionPayload) => void;
+  [SOCKET_EVENTS.GAME_RADAR_STABILIZE]: (payload: GameRadarActionPayload) => void;
+  [SOCKET_EVENTS.GAME_MANUAL_CRANK]: (payload: GameManualCrankPayload) => void;
+  [SOCKET_EVENTS.GAME_CALIBRATE_ADJUST]: (payload: GameCalibrateAdjustPayload) => void;
   [SOCKET_EVENTS.GAME_SYNC_HOLD_START]: (payload: GameSyncHoldPayload) => void;
   [SOCKET_EVENTS.GAME_SYNC_HOLD_END]: (payload: GameSyncHoldPayload) => void;
 }

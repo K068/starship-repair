@@ -10,6 +10,7 @@ import {
   SOCKET_EVENTS,
   type ClientToServerEvents,
   type GameSfxTriggerPayload,
+  type PlayerRole,
   type RoomState,
   type ServerToClientEvents,
 } from '@starship/shared';
@@ -96,8 +97,22 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(fastify.server
 let gameEngine: GameEngine;
 let botSimulator: BotSimulator | undefined;
 
-function emitSfx(roomId: string, payload: GameSfxTriggerPayload): void {
-  io.to(roomId).emit(SOCKET_EVENTS.GAME_SFX_TRIGGER, payload);
+function emitSfx(
+  roomId: string,
+  payload: GameSfxTriggerPayload,
+  targetRole?: PlayerRole,
+): void {
+  if (!targetRole) {
+    io.to(roomId).emit(SOCKET_EVENTS.GAME_SFX_TRIGGER, payload);
+    return;
+  }
+  const room = roomManager.getRoom(roomId);
+  if (!room) return;
+  for (const player of room.players) {
+    if (player.role === targetRole && player.isConnected && player.socketId) {
+      io.to(player.socketId).emit(SOCKET_EVENTS.GAME_SFX_TRIGGER, payload);
+    }
+  }
 }
 
 function broadcastRoomState(room: RoomState, now = gameEngine.getRoomNow(room.roomId)): void {
@@ -169,6 +184,7 @@ io.on('connection', (socket) => {
         payload.clientId,
         payload.playerName,
         socket.id,
+        payload.preferredRole,
       );
       void socket.join(room.roomId);
       socket.emit(SOCKET_EVENTS.ROOM_JOINED, {
@@ -188,6 +204,7 @@ io.on('connection', (socket) => {
         payload.clientId,
         payload.playerName,
         socket.id,
+        payload.preferredRole,
       );
       void socket.join(room.roomId);
       socket.emit(SOCKET_EVENTS.ROOM_JOINED, {
@@ -209,6 +226,15 @@ io.on('connection', (socket) => {
   socket.on(SOCKET_EVENTS.ROOM_TOGGLE_READY, (payload) => {
     try {
       const room = roomManager.toggleReady(payload.roomId, payload.clientId);
+      broadcastRoomState(room);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.ROOM_SELECT_ROLE, (payload) => {
+    try {
+      const room = roomManager.selectRole(payload.roomId, payload.clientId, payload.role);
       broadcastRoomState(room);
     } catch (err) {
       emitSocketError(socket, err);
@@ -261,6 +287,38 @@ io.on('connection', (socket) => {
         payload.controlId,
         payload.actionType,
       );
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_RADAR_DENOISE, (payload) => {
+    try {
+      gameEngine.handleRadarDenoise(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_RADAR_STABILIZE, (payload) => {
+    try {
+      gameEngine.handleRadarStabilize(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_MANUAL_CRANK, (payload) => {
+    try {
+      gameEngine.handleManualCrank(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_CALIBRATE_ADJUST, (payload) => {
+    try {
+      gameEngine.handleCalibrateAdjust(payload.roomId, payload.clientId, payload.delta);
     } catch (err) {
       emitSocketError(socket, err);
     }
