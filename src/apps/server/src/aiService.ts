@@ -1,8 +1,9 @@
-import OpenAI from 'openai';
 import {
   ALL_ROLES,
+  pickAward,
   type AiAward,
   type AiBattleReport,
+  type AwardStats,
   type Player,
   type PlayerRole,
   type RoomState,
@@ -23,93 +24,47 @@ const ROLE_LABELS: Record<PlayerRole, string> = {
   manual: '残缺手册员',
 };
 
-function buildFallbackAward(player: Player, maxWrongOps: number): AiAward {
-  const { correctOps, wrongOps, blackoutsCaused, syncDelayAvgMs } = player.stats;
-
-  if (blackoutsCaused >= 1) {
-    return {
-      role: player.role,
-      playerName: player.name,
-      title: '电力黑洞',
-      roast: `手滑搞出 ${blackoutsCaused} 次全船停电，建议发配去踩发电机。`,
-    };
-  }
-
-  if (wrongOps >= 2 || (maxWrongOps > 0 && wrongOps === maxWrongOps)) {
-    return {
-      role: player.role,
-      playerName: player.name,
-      title: '首席背锅侠',
-      roast: `狂按错 ${wrongOps} 次开关，船长怀疑你是敌方派来的卧底。`,
-    };
-  }
-
-  if (wrongOps === 0 && correctOps >= 5) {
-    return {
-      role: player.role,
-      playerName: player.name,
-      title: '星际救世主',
-      roast: `精准操作 ${correctOps} 次零失误，硬生生把破船焊进了曲速通道！`,
-    };
-  }
-
-  if (syncDelayAvgMs >= 2000) {
-    return {
-      role: player.role,
-      playerName: player.name,
-      title: '慢半拍选手',
-      roast: `同步泄压平均延迟 ${syncDelayAvgMs}ms，差点送队友上天。`,
-    };
-  }
-
-  if (player.role === 'radar') {
-    return {
-      role: player.role,
-      playerName: player.name,
-      title: '人肉警报器',
-      roast: '全靠嗓门输出，没按一个按钮但喊哑了半条银河系。',
-    };
-  }
-
-  if (player.role === 'manual') {
-    return {
-      role: player.role,
-      playerName: player.name,
-      title: '涂鸦翻译官',
-      roast: '顶着黑屏和假手册疯狂查表，建议加薪一颗螺丝钉。',
-    };
-  }
-
+function awardStatsOf(room: RoomState): AwardStats {
+  const result = room.result;
   return {
-    role: player.role,
-    playerName: player.name,
-    title: '狂躁电工',
-    roast: `完成 ${correctOps} 次抢修，稳得不像在开拼夕夕二手船。`,
+    sec: result?.elapsedSec ?? 0,
+    mistakes: room.mistakes,
+    misTouch: room.misTouch,
+    vents: room.vents,
+    blackouts: room.blackouts,
+    imps: room.impCount,
+    timeout: result ? result.reason === 'timeout' : false,
+    selfBlackout: room.blackoutBy === 'manual',
   };
+}
+
+/** 兜底称号：直接用 demo 那套模板池，条件是事实、文案是吐槽 */
+function buildFallbackAward(player: Player, stats: AwardStats): AiAward {
+  const { title, roast } = pickAward(player.role, stats);
+  return { role: player.role, playerName: player.name, title, roast };
 }
 
 export function buildFallbackReport(room: RoomState): AiBattleReport {
   const victory = room.result?.victory ?? false;
-  const health = room.result?.finalHealth ?? room.shipHealth;
-  const rating = room.result?.rating ?? (victory ? 'B' : 'F');
-  const elapsedSec = room.result?.elapsedSec ?? room.elapsedSec;
-  const maxWrongOps = Math.max(...room.players.map((p) => p.stats.wrongOps), 0);
+  const rating = room.result?.rating ?? 'C';
+  const elapsedSec = room.result?.elapsedSec ?? 0;
+  const stats = awardStatsOf(room);
 
   let headline = '破船险胜，友情小船微晃';
-  let shipFate = `耗时 ${elapsedSec} 秒勉强跃迁成功，船体剩余 ${health}%（评级 ${rating}），下次别贪便宜买二手船了。`;
+  let shipFate = `耗时 ${elapsedSec} 秒勉强保住飞船（评级 ${rating}），下次别贪便宜买二手船了。`;
 
   if (!victory) {
     headline = '拼夕夕号原地升天，友情清零';
     shipFate = `坚持了 ${elapsedSec} 秒后彻底散架，太空垃圾场喜提三位塑料战友。`;
   } else if (rating === 'S') {
-    headline = '丝血不掉？你们是专业修船工吧';
-    shipFate = `历时 ${elapsedSec} 秒以 ${health}% 血量完美跃迁，二手破船开出了旗舰气势！`;
+    headline = '零失误通关？你们是专业修船工吧';
+    shipFate = `历时 ${elapsedSec} 秒完美排险，二手破船开出了旗舰气势！`;
   }
 
   return {
     headline,
     shipFate,
-    awards: room.players.map((player) => buildFallbackAward(player, maxWrongOps)),
+    awards: room.players.map((player) => buildFallbackAward(player, stats)),
     generatedBy: 'fallback',
   };
 }
@@ -186,16 +141,17 @@ function parseAndValidateReport(rawContent: string, room: RoomState): AiBattleRe
 function buildUserPrompt(room: RoomState): string {
   const playerLines = room.players.map(
     (p) =>
-      `- ${p.name}（role: ${p.role} / ${ROLE_LABELS[p.role]}${p.isBot ? ' / AI机器人' : ''}）：正确=${p.stats.correctOps}，失误=${p.stats.wrongOps}，引发黑屏=${p.stats.blackoutsCaused}，同步平均延迟=${p.stats.syncDelayAvgMs}ms`,
+      `- ${p.name}（role: ${p.role} / ${ROLE_LABELS[p.role]}${p.isBot ? ' / AI机器人' : ''}）：按对=${p.stats.correctOps}，误触=${p.stats.wrongOps}，引发断电=${p.stats.blackoutsCaused}，泄压=${p.stats.vents} 次，泄压滞后=${p.stats.ventDelayMs}ms`,
   );
 
   const keyLogs = room.actionLogs
-    .filter((log) => log.type !== 'CRISIS_SPAWNED' && log.type !== 'OP_CORRECT')
+    .filter((log) => log.type !== 'STEP_START' && log.type !== 'OP_CORRECT')
     .slice(-15)
     .map((log) => `[${log.elapsedSec}s] ${log.actorName ? `${log.actorName}: ` : ''}${log.detail}`);
 
+  const result = room.result;
   return [
-    `对局结果：${room.result?.victory ? '跃迁胜利' : '炸船失败'}，评级：${room.result?.rating ?? 'F'}，剩余血量：${room.result?.finalHealth ?? room.shipHealth}%，耗时：${room.result?.elapsedSec ?? room.elapsedSec}秒`,
+    `对局结果：${result?.victory ? '三波危机全部解除' : '90 秒到点飞船爆炸'}，评级：${result?.rating ?? 'C'}，耗时：${result?.elapsedSec ?? 0} 秒，失误 ${room.mistakes} 次，误触 ${room.misTouch} 次，成功泄压 ${room.vents} 次，断电 ${room.blackouts} 次，捣乱鬼出场 ${room.impCount} 次`,
     '玩家统计：',
     ...playerLines,
     '关键事件日志：',
@@ -227,13 +183,6 @@ export async function generateBattleReport(
   let timer: NodeJS.Timeout | undefined;
 
   try {
-    const client = new OpenAI({
-      apiKey,
-      baseURL,
-      timeout: timeoutMs,
-      maxRetries: 0,
-    });
-
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
@@ -241,8 +190,15 @@ export async function generateBattleReport(
       }, timeoutMs);
     });
 
-    const completionPromise = client.chat.completions.create(
-      {
+    // 直接用 fetch 打 OpenAI 兼容接口，不引 SDK —— 省掉上百个传递依赖，
+    // 部署环境不允许拉某些包时也能装得上。
+    const requestPromise = fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
         model,
         messages: [
           {
@@ -258,12 +214,17 @@ export async function generateBattleReport(
         response_format: { type: 'json_object' },
         temperature: 0.8,
         max_tokens: 500,
-      },
-      { signal: controller.signal },
-    );
+      }),
+      signal: controller.signal,
+    }).then(async (res) => {
+      if (!res.ok) throw new Error(`LLM HTTP ${res.status}`);
+      return (await res.json()) as {
+        choices?: { message?: { content?: string | null } }[];
+      };
+    });
 
-    const completion = await Promise.race([completionPromise, timeoutPromise]);
-    const content = completion.choices[0]?.message?.content;
+    const completion = await Promise.race([requestPromise, timeoutPromise]);
+    const content = completion.choices?.[0]?.message?.content;
     if (!content) {
       return buildFallbackReport(room);
     }

@@ -1,0 +1,24 @@
+# 统一按 LF 存仓库，避免 Windows 下 checkout 出 CRLF
+* text=auto eol=lf
+
+# 明确类型
+*.ts    text
+*.tsx   text
+*.js    text
+*.mjs   text
+*.cjs   text
+*.json  text
+*.css   text
+*.html  text
+*.md    text
+*.yml   text
+*.yaml  text
+*.sh    text eol=lf
+
+# 二进制不动
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.woff2 binary

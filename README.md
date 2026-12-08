@@ -1,182 +1,195 @@
-# 星际破船抢修队（错位视野）
+# 错位视野 · 星际破船抢修队
 
-> **微派网络 TRACK 02 · 多人互动赛道参赛作品**  
-> 3 名船员贪便宜买了一艘二手星际破船「拼夕夕号」，起飞后全身零件漏电、过热、闹罢工。每人手机屏幕完全不同且严禁偷看，必须在 **120 秒四幕剧** 内靠口头大喊配合、双人盲调与同步点火完成曲速跃迁，否则飞船原地解体！
+> 3 人同局的非对称信息协同派对游戏。**每人手机界面完全不同**，谁也看不到全貌，只能靠嘴吼。
+>
+> A 只出符号、C 只出规则、B 什么都不给 —— 90 秒内解除三波危机，否则飞船原地解体。
 
+[![在线试玩](https://img.shields.io/badge/在线试玩-立即开玩-ff8b82?style=for-the-badge)](https://cuowei-party-game-61213.app.workbuddy.host/?sharecode=FR5KERRQSO)
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![pnpm workspace](https://img.shields.io/badge/pnpm-workspace-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-- **在线试玩地址**：待部署上线后补充（支持单端口部署直接扫码即玩）
-- **仓库定位**：严格遵循赛事提交规范，纯内存无数据库、Type-Safe 契约先行、支持 AI 机器人补位与 LLM 塑料友谊战报。
+**在线试玩（手机扫码即玩）**：<https://cuowei-party-game-61213.app.workbuddy.host/?sharecode=FR5KERRQSO>
+
+> 链接必须完整带上 `?sharecode=...` 参数，这是托管网关的访问凭证。
 
 ---
 
-## 一、 核心亮点
+## 怎么玩
 
-1. **真·非对称错位视野（防偷看 + 防背板）**
-   - 服务端在网络推送层（[`buildClientView`](src/apps/server/src/roomManager.ts)）按角色裁剪视图：
-   - **A 监控雷达员**：看不到控件位置和手册正文，甚至**没有规则编号**，只能口述「分舱 + 图标 + 波纹颜色 + 仪表数值」。
-   - **B 疯狂操作手**：面前只有 8 个纯图形控件（分第一排 / 第二排），完全靠队友指挥操作。
-   - **C 残缺手册员**：拥有 9 条分舱图鉴与实时条件分支，必须向 A/B 反向询问血量、电力或面板布局。
-2. **三端全员有活干（消灭工具人）**
-   - **雷达干扰与稳压**：A 遇电磁雪花屏必须狂点去噪；冷却 15 秒的「紧急稳压」可消耗 20% 电力为全故障续命 +4 秒。
-   - **停电手摇发电**：电力跌破 30% 时 C 黑屏，狂点「手摇发电机」可加速提前通电。
-   - **双人实时盲调**：第 2、3 幕刷出「曲速压力盲调」，B 只能盲按 `-10 / -3 / +3 / +10`，全靠 A 盯着指针喊左/右/停住。
-3. **120 秒四幕剧 + 第 3 幕隐形信任危机**
-   - 第 3 幕 AI 暗中篡改一条手册时，**对 C 和 B 完全隐瞒被篡改事实**，仅在 A 的雷达端弹出绝密红框密报，制造真实的“内鬼错觉”与爆笑甩锅。
-   - 支持第 3~4 幕双线并发故障、连击超频（Overclock）回血回电与缩短同步长按时长。
-4. **AI 赋能开黑闭环**
-   - **AI 机器人补位**：1~2 人也能随时加满 3 人局试玩（机器人 A/C 语音弹幕喊话、机器人 B 自动操作并带 15% 喜剧失误率）。
-   - **AI 毒舌塑料友谊战报**：局末基于真实失误、黑屏次数、同步延迟生成严格 JSON 战报与趣味称号，具备 **4 秒硬超时自动降级本地模板** 的兜底保障。
+3 个人、3 台手机。房主打开链接建房，把二维码亮给队友，队友扫码直接进同一房间。
+
+| 角色 | 你能看到 | 你看不到 | 你的任务 |
+|---|---|---|---|
+| **A · 监控雷达员** | 警报牌上跳出的荧光符号 | 任何控件、手册 | 把符号大声报给队友 |
+| **B · 疯狂操作手** | 6 个纯图形控件 | 任何符号 | 照着队友口令动阀门 / 滑杆 / 线缆 |
+| **C · 残缺手册员** | 3 页手写规则手册 | 现场出了什么故障 | 翻到对应那页，把规则念出来 |
+
+**信息流**：A 报符号 → C 查手册念规则 → B 动手。任何人拿到全部信息都算作弊，所以服务端在推送层按角色裁剪视图 —— B 端任何符号字段恒为 `null`，前端拿不到就是拿不到。
+
+### 规则模型
+
+5 个符号 → 6 个控件的固定映射：
+
+| 符号 | 规则 | 控件 |
+|---|---|---|
+| `tri` 三角 | 左阀门 上推 | 左阀门 |
+| `dia` 菱形 | 滑杆 推到右（≥ 82%） | 滑杆 |
+| `dot` 圆点 | 右阀门 下拉 | 右阀门 |
+| `sq` 方块 | 拔掉 红线 | 线缆 |
+| `vent` 泄压 | **三端同时按住 2 秒** | 三端的红色紧急钮 |
+
+### 三波危机（90 秒）
+
+| 波次 | 每步限时 | 步骤数 |
+|---|---|---|
+| 第一波 · 符号识别 | 14 秒 | 3 步 |
+| 第二波 · 干扰升级 | 11 秒 | 4 步 |
+| 第三波 · 长按泄压 | 13 秒 | 3 步（含一次三端同步泄压） |
+
+**泄压是全场高潮**：三端要在 **2 秒误差内**同时按住紧急钮。服务端用自己收到按键的时间戳算 `max - min`，不信任何客户端时钟 —— 差值超过 2 秒就是失败。
+
+### 捣乱鬼
+
+AI 捣乱鬼会在对局中途篡改手册或干扰指令。预算制：每局保底 2 次、每步 34% 概率触发（泄压步不出场，避免搅乱同步窗口）。
+
+### 结算
+
+三波全解除 = 胜利，评级 S / A / B / C。结算页给每个角色一个称号 + 一句吐槽，可选接入 LLM 生成个性化战报（没配 API key 时走内置模板池）。
 
 ---
 
-## 二、 仓库目录结构
+## 界面
 
-```text
-starship-repair/
-├── README.md                         # 【赛事必交】项目介绍与完整部署/启动指南
-├── LICENSE                           # MIT 开源协议
-├── .env.example                      # 环境变量模板（含端口、CORS、LLM 配置）
-├── .gitignore
-├── deploy/                           # 生产环境部署配置（Nginx 反向代理 + PM2）
-│   ├── ecosystem.config.cjs
-│   └── nginx.conf
-├── product/                          # 【赛事必交】产品设计文档目录
-│   ├── README.md                     # 【赛事必交】完整 PRD 文档
-│   ├── user-flow.md                  # 用户主流程与异常恢复流程图
-│   └── ui-wireframes/                # 原型图与 UI 截图归档目录
-│       └── README.md
-└── src/                              # 【赛事必交】Monorepo 源码根目录
-    ├── README.md                     # 【赛事必交】后端架构、状态机与实现说明
-    ├── package.json                  # workspace 根脚本
-    ├── pnpm-workspace.yaml
-    ├── pnpm-lock.yaml
-    ├── packages/
-    │   └── shared/                   # 前后端唯一 TypeScript 契约（@starship/shared）
-    │       └── src/
-    │           ├── types.ts          # 状态机、角色、控件、规则、战报类型定义
-    │           ├── events.ts         # Socket.IO 双向事件常量与 Payload 类型
-    │           └── index.ts
-    └── apps/
-        ├── server/                   # Node.js + Fastify + Socket.IO 服务端（纯内存）
-        │   └── src/
-        │       ├── index.ts          # 服务入口、健康检查、单端口静态托管
-        │       ├── roomManager.ts    # 房间生命周期、clientId 无缝重连、视图裁剪
-        │       ├── ruleGenerator.ts  # 9 规则分舱题库、条件分支、假手册与盲调生成
-        │       ├── gameEngine.ts     # 120s 四幕剧 500ms Tick 引擎与同步泄压
-        │       ├── botSimulator.ts   # AI 机器人 A/B/C 补位行为模拟器
-        │       ├── aiService.ts      # OpenAI SDK 战报生成（4s 超时本地模板兜底）
-        │       ├── testSimulation.ts # 3 客户端全玩法端到端自动化模拟脚本
-        │       └── testRound3.ts     # 随机分配/切换/机器人/超时兜底专项测试
-        └── web/                      # Vite + React 19 + TS + Tailwind CSS v4 客户端
-            ├── vite.config.ts
-            └── src/
-                ├── App.tsx
-                ├── constants.ts
-                ├── index.css
-                └── main.tsx
+| 门户（建房出码） | A · 雷达员 | B · 操作手 | C · 手册员 |
+|---|---|---|---|
+| ![门户](docs/screenshots/01-门户-二维码.jpg) | ![A](docs/screenshots/05-对局-A雷达员.jpg) | ![B](docs/screenshots/06-对局-B操作手.jpg) | ![C](docs/screenshots/07-对局-C手册员.jpg) |
+
+大厅与结算：
+
+| 大厅 | 泄压 | 结算 |
+|---|---|---|
+| ![大厅](docs/screenshots/03-大厅-B操作手.jpg) | ![泄压](docs/screenshots/08-泄压-B操作手.jpg) | ![结算](docs/screenshots/09-结算-B操作手.jpg) |
+
+更多截图见 [`docs/screenshots/`](docs/screenshots/)。
+
+---
+
+## 技术架构
+
+```
+src/
+├── apps/
+│   ├── server/          Fastify + Socket.IO，持有全部状态与判定权
+│   │   └── src/
+│   │       ├── gameEngine.ts    玩法：波次、步骤、判定、泄压、捣乱鬼
+│   │       ├── roomManager.ts   房间 + 按角色裁剪视图（信息隔离在这里）
+│   │       ├── aiService.ts     LLM 战报（原生 fetch，无 SDK 依赖）
+│   │       └── botSimulator.ts  AI 补位
+│   └── web/             React 19 + Vite 6，零游戏逻辑，只渲染快照
+│       └── src/
+│           ├── ends/           三端界面：RadarEnd / OperatorEnd / ManualEnd
+│           ├── audio.ts        WebAudio 实时合成的音乐与音效（零音频文件）
+│           ├── press.ts        触摸按压反馈
+│           └── scan.ts         扫码地址解析
+└── packages/shared/     前后端共享的类型、事件契约、规则常量
 ```
 
+### 几个关键设计
+
+**前端零游戏逻辑**。客户端只做两件事：渲染服务端下发的快照、上报操作。所有判定（步骤对错、泄压误差、计时）在 Node 服务端。
+
+**身份不可伪造**。操作事件里的角色从服务端 `room.players` 查，客户端 payload 里的任何身份字段都不可信。
+
+**时间戳以服务端为准**。泄压同步误差用服务端接收时刻算，不采信客户端时钟。
+
+**单端口部署**。3001 端口同时跑 Socket.IO 和静态托管前端产物，一个进程搞定。
+
+**零音频文件**。背景音乐（D 小调 i–VI–III–VII，92 BPM）和操作音效全部用 WebAudio 实时合成，双总线分离（音乐不压缩，音效挂限幅器）。
+
+**移动端优先**。触摸按压反馈走 `data-*` 属性（React 重渲染不会冲掉）、滑杆和线缆拖动直接写 DOM 绕过 React 渲染周期、静态资源 gzip + 强缓存。
+
 ---
 
-## 三、 如何部署与本地启动
-
-### 1. 环境要求
-
-- **Node.js**：`v20.0.0` 及以上（推荐 `v22 LTS`）
-- **包管理器**：`pnpm`（`v9+` / `v10+`，可通过 `npm install -g pnpm` 安装）
-
-### 2. 环境变量配置（可选）
-
-项目不配置任何 Key 也能完整运行（AI 战报自动走本地模板兜底）。如需开启大模型毒舌战报，在仓库根目录复制 `.env.example` 为 `.env`：
-
-```bash
-cp .env.example .env
-```
-
-| 变量名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `PORT` | `3001` | 服务端 HTTP 与 Socket.IO 监听端口 |
-| `CORS_ORIGIN` | `*` | 允许跨域的来源，多域名以英文逗号分隔 |
-| `GAME_TIME_SCALE` | `1` | 对局时间倍率（正常局为 `1`，自动化测试可设为 `12`） |
-| `LLM_API_KEY` | 空 | 兼容 OpenAI 协议的模型 API Key（留空则自动降级本地战报） |
-| `LLM_BASE_URL` | `https://api.deepseek.com/v1` | 模型接口地址（支持 DeepSeek / 豆包 / 通义千问等） |
-| `LLM_MODEL` | `deepseek-chat` | 使用的模型名称 |
-
-### 3. 本地开发启动（前后端热更新）
+## 本地运行
 
 ```bash
 cd src
 pnpm install
-pnpm build:shared
+pnpm build          # 构建 shared → server → web
+pnpm start          # 单端口启动，默认 3001
+```
+
+打开 <http://localhost:3001>，同局队友用手机扫页面上的二维码。
+
+开发模式（前后端分离热重载）：
+
+```bash
 pnpm dev
 ```
 
-- 前端 Vite 开发服务：`http://localhost:5173`（已配置将 `/socket.io` 与 `/health` 代理至 `3001`）
-- 后端 Fastify + Socket.IO：`http://localhost:3001`（健康检查：`GET http://localhost:3001/health`）
+### 环境变量
 
-> 同浏览器开 3 个标签页即可自测三人联机（每页使用独立 `sessionStorage` 身份），也可单人建房后点击「添加 AI 补位」立即试玩。
+复制 `.env.example` 为 `.env`，全部可选：
 
-### 4. 单端口生产模式（本地打包联机 / 局域网手机试玩）
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `PORT` | `3001` | 服务监听端口 |
+| `CORS_ORIGIN` | `*` | 允许的跨域 Origin，逗号分隔 |
+| `GAME_TIME_SCALE` | `1` | 对局时间倍率，**只在自动化测试时调大** |
+| `LLM_API_KEY` | 空 | 战报用的大模型 key，留空走内置模板 |
+| `LLM_BASE_URL` | `https://api.deepseek.com/v1` | OpenAI 兼容接口地址 |
+| `LLM_MODEL` | `deepseek-chat` | 模型名 |
 
-服务端内置静态资源托管（自动服务 `src/apps/web/dist`），只需运行一个进程即可同时提供页面与 WebSocket：
+### 局域网联机
 
-```bash
-cd src
-pnpm install
-pnpm build
-pnpm --filter server start
+同一 Wi‑Fi 下手机扫码即可。如果房主用 `localhost` 打开页面，二维码会自动换成本机局域网 IP（`/lanips` 接口提供）。
+
+---
+
+## 验证脚本
+
+`src/` 下有一组自动化验证脚本，都可以直接跑：
+
+| 脚本 | 作用 |
+|---|---|
+| `verify-fullround.mjs` | socket.io-client 直连三端跑完整局（不经过浏览器） |
+| `verify-touch-slider.py` | CDP 派发真实触摸事件，量滑杆跟手偏差 |
+| `verify-cable-drag.py` | 线缆拖动：轻点不误触、拖过阈值才触发 |
+| `verify-tap-latency.py` | 点击响应：按压反馈是否即时、是否创建音频节点 |
+| `verify-audio-level.py` | 分总线量音乐与音效电平 |
+| `verify-audio-e2e.py` | 三端整局 + 音频触发计数 |
+| `verify-public-scan.py` | 公网「房主出码 → 手机扫码进同一房」链路 |
+
+Python 脚本需要 `playwright` 和 `pillow`。
+
+---
+
+## 仓库结构
+
 ```
-
-访问 `http://localhost:3001`（同一 Wi-Fi 下手机可直接访问 `http://<电脑局域网IP>:3001`）。
-
-### 5. 云服务器生产部署（Linux + PM2 + Nginx）
-
-因房间状态全量存储在单进程内存 `Map` 中，**请保持 PM2 单进程（`instances: 1`）运行**：
-
-```bash
-# 1. 拉取代码并构建全量产物
-git clone https://github.com/K068/starship-repair.git
-cd starship-repair
-cp .env.example .env    # 按需填入 LLM_API_KEY
-
-cd src
-pnpm install --frozen-lockfile
-pnpm build
-cd ..
-
-# 2. 使用 PM2 启动服务端（内置托管前端 dist）
-npm install -g pm2
-pm2 start deploy/ecosystem.config.cjs
-pm2 save
-
-# 3. 配置 Nginx 反向代理（含 /socket.io/ WebSocket 升级头）
-sudo cp deploy/nginx.conf /etc/nginx/conf.d/starship-repair.conf
-# 编辑配置中的 server_name 为你的域名或公网 IP 后重载：
-sudo nginx -t && sudo systemctl reload nginx
-```
-
-### 6. 自动化测试与校验命令
-
-```bash
-cd src
-
-# 全工作区类型检查（shared + server + web）
-pnpm typecheck
-
-# 3 真人客户端 120 秒全玩法端到端模拟（12x 倍速，约 10 秒完成）
-pnpm --filter server sim
-
-# 随机角色/切换、AI 机器人补位、4 秒 LLM 超时硬兜底专项测试
-pnpm --filter server test:r3
+├── src/                 源码（pnpm workspace monorepo）
+├── demo/                早期单文件可玩 demo（规则与视觉的源头，双击即玩）
+├── docs/                设计文档、路演脚本、真机测试清单、部署方案
+│   └── screenshots/     界面截图
+├── product/             原始产品文档与线框图
+├── deploy/              部署脚本（早期版本，端口需按 3001 调整）
+├── .env.example         环境变量模板
+└── LICENSE              MIT
 ```
 
 ---
 
-## 四、 团队协作目录分工
+## 已知限制
 
-- **前端 / 产品同学**：维护 [`product/`](product/README.md) 文档与 [`src/apps/web/`](src/apps/web) UI/动效。
-- **后端 / 架构同学**：维护 [`src/packages/shared/`](src/packages/shared)、[`src/apps/server/`](src/apps/server) 与 [`deploy/`](deploy/)。
+- **实时语音做不了**。微信内置浏览器（X5）会拦截 `RTCPeerConnection`，目前靠面对面吼或第三方语音。
+- **域名与备案**。当前托管在平台域名下，如需自有域名 + ICP 备案，服务器必须是中国大陆、包年包月、至少 3 个月，且域名所有者与云账号实名同一人。
+- **观战端未实现**。`buildClientView` 对非玩家身份会抛 `PLAYER_NOT_FOUND`。
+- **`deploy/` 目录是早期脚本**，按老端口 8080 写的，未跟随单端口改造。
+
+---
+
+## License
+
+[MIT](./LICENSE)

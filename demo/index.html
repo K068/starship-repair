@@ -1,0 +1,2399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>错位视野 · 三端同屏 Demo</title>
+<style>
+:root{
+  --stroke:2.5px; --r-out:22px; --r-in:14px; --sink:5px;
+  --metal:#4d5159; --metal-hi:#5a5f68; --metal-lo:#3c3f46;
+  --ink:#0c0c0e; --red:#e0352b; --yellow:#f2c81e; --blue:#2f7fd0;
+  --paper:#ead9b8; --paper-lo:#d8c39a; --hl:#f2ff3a;
+  --press:90ms;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#17181b;color:#d9dce2;
+  font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif}
+body{min-height:100vh;display:flex;flex-direction:column;align-items:center;gap:14px;padding:14px 10px 40px;
+  background-image:radial-gradient(#23252a 1px,transparent 1px);background-size:18px 18px}
+
+/* ---------- 顶栏 ---------- */
+.top{width:100%;max-width:1180px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  background:#1f2125;border:2.5px solid var(--ink);border-radius:14px;padding:10px 14px;box-shadow:0 5px 0 #0d0e10}
+.top h1{font-size:16px;margin:0;letter-spacing:1px}
+.top h1 b{color:var(--yellow)}
+.tag{font-size:11px;padding:2px 7px;border-radius:6px;background:#2b2e34;color:#9aa0aa;border:1.5px solid #353940}
+.room{display:flex;align-items:center;gap:8px;margin-left:auto}
+/* 窄屏（手机竖屏）下顶栏会换行，房间区独占一行并允许内部换行 ——
+   否则「召唤捣乱鬼」「开始演练」被挤成竖排单字，按钮变得没法点。 */
+@media (max-width:560px){
+  .top{gap:8px;padding:9px 11px}
+  .top h1{font-size:14px}
+  .room{width:100%;margin-left:0;flex-wrap:wrap;justify-content:flex-start;row-gap:7px}
+  .room .btn{padding:7px 11px;font-size:12px}
+}
+.room .no{font:700 15px/1 "Bahnschrift","DIN Alternate","Arial Narrow",sans-serif;letter-spacing:3px;color:var(--yellow)}
+/* 顶栏真二维码：SVG 无损缩放，42px 也能扫（33 modules ≈ 1.27px/module，微信取景器够用） */
+.room .qrbox{display:inline-flex;width:42px;height:42px;border-radius:4px;background:#fff;overflow:hidden;flex:0 0 auto}
+.room .qrbox svg{display:block;width:42px;height:42px}
+.btn{appearance:none;border:2.5px solid var(--ink);border-radius:12px;padding:8px 16px;font-size:14px;font-weight:700;
+  background:var(--yellow);color:#17181b;box-shadow:0 var(--sink) 0 #0d0e10;cursor:pointer;
+  transition:transform var(--press) cubic-bezier(.2,1.5,.4,1),box-shadow var(--press) ease}
+.btn:active{transform:translateY(var(--sink));box-shadow:0 0 0 #0d0e10}
+.btn.ghost{background:#2b2e34;color:#d9dce2}
+.hint{width:100%;max-width:1180px;font-size:12px;color:#8b919b;line-height:1.7}
+.hint kbd{background:#2b2e34;border:1.5px solid #3a3e46;border-radius:5px;padding:0 5px;font:700 11px/1.6 monospace;color:#d9dce2}
+
+/* ---------- 舞台 ---------- */
+#stageWrap{width:100%;display:flex;justify-content:center;overflow:hidden}
+#stage{display:flex;gap:26px;transform-origin:top center;padding-bottom:10px}
+.col{display:flex;flex-direction:column;align-items:center;gap:8px}
+.role{font-size:12px;letter-spacing:1px;color:#aeb4be;display:flex;gap:6px;align-items:center}
+.role b{color:#17181b;background:var(--yellow);padding:1px 7px;border-radius:6px;font-size:12px}
+.role i{font-style:normal;font-size:11px;color:#7d838d}
+
+/* ---------- 角色专属色：A 蓝 / B 红 / C 黄 ----------
+   只加在外壳描边、角标、顶栏徽章上，内胆不动 —— 保持「外壳同源、内胆各异」 */
+.col[data-role="A"]{--role:#5fb2ff}
+.col[data-role="B"]{--role:#ff8b82}
+.col[data-role="C"]{--role:var(--yellow)}
+.frame{border-color:var(--ink)}
+.col[data-role] .frame::before{content:"";position:absolute;left:0;right:0;top:0;height:5px;
+  background:var(--role);z-index:3;pointer-events:none}
+.col[data-role] .role b{background:var(--role)}
+.col[data-role] .frame{box-shadow:0 var(--sink) 0 #101114, inset 0 2px 0 rgba(255,255,255,.10),
+  inset 0 0 0 2px color-mix(in srgb,var(--role) 42%,transparent)}
+
+/* ---------- 外壳（三端共用参数） ---------- */
+.frame{position:relative;width:340px;height:740px;flex:none;
+  border:var(--stroke) solid var(--ink);border-radius:var(--r-out);
+  background:linear-gradient(160deg,var(--metal-hi),var(--metal) 38%,var(--metal-lo));
+  box-shadow:0 var(--sink) 0 #101114, inset 0 2px 0 rgba(255,255,255,.10);
+  overflow:hidden;user-select:none;touch-action:none}
+.frame.shake{animation:shake 200ms linear}
+/* 重震：90 秒爆炸用。跟普通震动分开，玩家闭着眼也能分出「按错了」和「炸了」 */
+.frame.shake2{animation:shake2 460ms linear}
+@keyframes shake{0%{transform:translate(0,0)}20%{transform:translate(-6px,3px)}40%{transform:translate(6px,-3px)}
+  60%{transform:translate(-4px,-2px)}80%{transform:translate(4px,2px)}100%{transform:translate(0,0)}}
+@keyframes shake2{0%{transform:translate(0,0) rotate(0)}
+  12%{transform:translate(-14px,8px) rotate(-2.2deg)}28%{transform:translate(13px,-9px) rotate(2.2deg)}
+  44%{transform:translate(-11px,-6px) rotate(-1.6deg)}60%{transform:translate(10px,7px) rotate(1.4deg)}
+  76%{transform:translate(-6px,4px) rotate(-.8deg)}90%{transform:translate(4px,-2px) rotate(.4deg)}
+  100%{transform:translate(0,0) rotate(0)}}
+.frame.crit::after{content:"";position:absolute;inset:0;border-radius:var(--r-out);pointer-events:none;
+  box-shadow:inset 0 0 0 4px var(--red), inset 0 0 46px rgba(224,53,43,.55);animation:crit .45s steps(2) infinite}
+@keyframes crit{50%{opacity:.25}}
+.frame.win::after{content:"";position:absolute;inset:0;border-radius:var(--r-out);pointer-events:none;
+  box-shadow:inset 0 0 0 4px #4be36a, inset 0 0 46px rgba(75,227,106,.4);animation:crit .3s steps(2) 2}
+
+/* 螺丝 */
+.screw{position:absolute;width:22px;height:22px;border-radius:50%;background:#8d9199;border:var(--stroke) solid var(--ink)}
+.screw::before,.screw::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:2.5px;background:var(--ink);border-radius:2px}
+.screw::before{transform:translate(-50%,-50%) rotate(45deg)} .screw::after{transform:translate(-50%,-50%) rotate(-45deg)}
+.screw.s{width:13px;height:13px} .screw.s::before,.screw.s::after{width:8px}
+
+/* 警示条 */
+.hz{position:absolute;border:var(--stroke) solid var(--ink);border-radius:8px;
+  background:repeating-linear-gradient(-55deg,var(--yellow) 0 14px,#17181b 14px 28px)}
+
+/* 内胆通用 */
+.plate{position:absolute;border:var(--stroke) solid var(--ink);border-radius:var(--r-in);
+  background:linear-gradient(180deg,#545962,#44484f);box-shadow:0 var(--sink) 0 #15161a}
+.slot{position:absolute;left:50%;top:38px;width:26px;height:96px;transform:translateX(-50%);
+  background:#0d0e10;border:var(--stroke) solid var(--ink);border-radius:13px}
+
+/* 仪表 */
+.gauge{position:absolute;width:150px;height:120px;border:var(--stroke) solid var(--ink);border-radius:16px 16px 12px 12px;
+  background:#3f434a;box-shadow:0 var(--sink) 0 #15161a;overflow:hidden}
+.gauge svg{position:absolute;inset:0;width:100%;height:100%}
+.gauge .face{transition:fill .2s}
+.gauge.crit .face{fill:#ffd0cc;animation:facePulse .45s steps(2) infinite}
+@keyframes facePulse{50%{fill:#ff8f86}}
+.needle{position:absolute;left:50%;bottom:26px;width:5px;height:70px;margin-left:-2.5px;background:var(--red);
+  border:1.5px solid var(--ink);border-radius:3px;transform-origin:50% 100%;transform:rotate(-80deg);
+  transition:transform 260ms cubic-bezier(.3,1.4,.5,1)}
+.gauge .hub{position:absolute;left:50%;bottom:14px;width:34px;height:34px;margin-left:-17px;border-radius:50%;
+  background:#23252a;border:var(--stroke) solid var(--ink)}
+.gauge .cap{position:absolute;left:8px;right:8px;bottom:6px;height:12px;border-top:var(--stroke) solid var(--ink);background:#e9e6df}
+.gauge .lbl{position:absolute;left:0;right:0;top:7px;text-align:center;font-size:10px;color:#c9cdd4;letter-spacing:2px}
+
+/* 警报灯 */
+.lamp{position:absolute;width:62px;height:62px;border-radius:50%;border:var(--stroke) solid var(--ink);
+  box-shadow:0 var(--sink) 0 #15161a, inset -4px -6px 0 rgba(0,0,0,.28), inset 4px 5px 0 rgba(255,255,255,.35)}
+.lamp.r{background:radial-gradient(circle at 35% 30%,#ff8b82,var(--red) 60%,#a51f17)}
+.lamp.y{background:radial-gradient(circle at 35% 30%,#fff3a0,var(--yellow) 60%,#b38e08)}
+.lamp.on{animation:lampBlink .42s steps(2) infinite}
+.lamp.on.steady{animation:none}
+@keyframes lampBlink{50%{filter:brightness(.45) saturate(.6)}}
+.lamp .glow{position:absolute;inset:-14px;border-radius:50%;background:radial-gradient(circle,currentColor,transparent 68%);opacity:0}
+.lamp.on .glow{opacity:.75;animation:glow .42s steps(2) infinite}
+@keyframes glow{50%{opacity:.2}}
+
+/* 拨杆 */
+.lever{position:absolute}
+.lever .knob{position:absolute;left:50%;top:14px;width:48px;height:48px;margin-left:-24px;border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#7fb8f5,var(--blue) 62%,#1b5796);border:var(--stroke) solid var(--ink);
+  box-shadow:0 4px 0 #15161a;transition:transform 180ms cubic-bezier(.3,1.5,.5,1)}
+.lever .stem{position:absolute;left:50%;top:52px;width:16px;height:60px;margin-left:-8px;border-radius:8px;
+  background:linear-gradient(90deg,#3f8fe0,#1f5f9e);border:var(--stroke) solid var(--ink);transition:transform 180ms cubic-bezier(.3,1.5,.5,1)}
+.lever.up .knob{transform:translateY(-6px)} .lever.up .stem{transform:translateY(-4px)}
+.lever.down .knob{transform:translateY(44px)} .lever.down .stem{transform:translateY(40px)}
+.lever .cap{position:absolute;left:0;right:0;bottom:-18px;text-align:center;font-size:10px;color:#c9cdd4;letter-spacing:1px}
+
+/* ---------- A 警报牌 ---------- */
+.sign{position:absolute;left:18px;right:18px;top:412px;height:162px;border:var(--stroke) solid var(--ink);border-radius:var(--r-in);
+  background:linear-gradient(180deg,#23252a,#191a1d);box-shadow:0 var(--sink) 0 #15161a, inset 0 0 0 3px #2d3036;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;overflow:hidden;
+  padding-bottom:26px}   /* 给底部绝对定位的进度条留位，否则 .vent 文字会被压住 */
+                       /* 高度 162 是量出来的：牌底 574，紧急钮的提示文字在 593~607，
+                          再高就会压住牌底的进度条 */
+.sign .cap{font-size:11px;letter-spacing:6px;color:#8b919b}
+.sign .sym{width:66px;height:58px;display:grid;place-items:center;flex:none}
+.sign .sym svg{width:100%;height:100%;overflow:visible}
+.sign .sym.pop{animation:pop 320ms cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{0%{transform:scale(.3) rotate(-14deg);opacity:0}100%{transform:none;opacity:1}}
+.sign .cd{font:700 26px/1 "Bahnschrift","DIN Alternate","Arial Narrow",sans-serif;letter-spacing:2px;color:#f4f5f7}
+.sign .cd.low{color:var(--red);animation:cdPulse .45s steps(2) infinite}
+@keyframes cdPulse{50%{opacity:.4}}
+.sign .bar{position:absolute;left:14px;right:14px;bottom:12px;height:9px;border-radius:5px;background:#0c0c0e;border:1.5px solid #2d3036;overflow:hidden}
+.sign .bar i{display:block;height:100%;width:100%;background:var(--yellow);transform-origin:left;transform:scaleX(1)}
+.sign .bar i.low{background:var(--red)}
+.sign .title{font-size:11px;letter-spacing:3px;color:var(--yellow);line-height:1.2}
+.sign .vent{font-size:11px;color:#c9cdd4;line-height:1.3;min-height:15px}
+.sign .vent b{color:var(--hl)}
+
+/* ---------- B 控件 ---------- */
+.bigbtn{position:absolute;width:118px;height:118px;border-radius:50%;border:var(--stroke) solid var(--ink);
+  background:#2f3238;box-shadow:0 var(--sink) 0 #15161a}
+.bigbtn .cap{position:absolute;inset:9px;border-radius:50%;border:var(--stroke) solid var(--ink);
+  box-shadow:0 var(--sink) 0 rgba(0,0,0,.55), inset -5px -7px 0 rgba(0,0,0,.25), inset 5px 6px 0 rgba(255,255,255,.35);
+  transition:transform var(--press) cubic-bezier(.2,1.5,.4,1),box-shadow var(--press) ease}
+.bigbtn.r .cap{background:radial-gradient(circle at 35% 28%,#ff8b82,var(--red) 58%,#a51f17)}
+.bigbtn.y .cap{background:radial-gradient(circle at 35% 28%,#fff3a0,var(--yellow) 58%,#b38e08)}
+.bigbtn.down .cap{transform:translateY(var(--sink));box-shadow:0 0 0 rgba(0,0,0,.55), inset -3px -4px 0 rgba(0,0,0,.3), inset 3px 4px 0 rgba(255,255,255,.25)}
+.bigbtn.lock .cap{filter:grayscale(.85) brightness(.7)}
+.bigbtn .key{position:absolute;left:0;right:0;bottom:-20px;text-align:center;font-size:10px;color:#9aa0aa}
+.hit{position:absolute;min-width:72px;min-height:72px}
+
+.slider{position:absolute;height:42px;border:var(--stroke) solid var(--ink);border-radius:12px;background:#545962;
+  box-shadow:0 var(--sink) 0 #15161a;cursor:pointer}
+.slider .track{position:absolute;left:14px;right:14px;top:50%;height:16px;margin-top:-8px;border-radius:8px;background:#0d0e10;border:var(--stroke) solid var(--ink)}
+.slider .handle{position:absolute;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:10px;
+  background:linear-gradient(180deg,#f0594f,var(--red) 55%,#a51f17);border:var(--stroke) solid var(--ink);
+  box-shadow:0 4px 0 #15161a;left:14px}
+.slider .handle::after{content:"";position:absolute;inset:9px 18px;border-left:3px solid rgba(0,0,0,.4);border-right:3px solid rgba(0,0,0,.4)}
+
+.cable{position:absolute;left:0;right:0;height:40px}
+.cable svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.cable .plug{position:absolute;top:2px;width:36px;height:32px;border:var(--stroke) solid var(--ink);border-radius:8px;
+  background:#9a9ea6;box-shadow:0 4px 0 #15161a}
+.cable .plug.l{left:2px} .cable .plug.r{right:2px}
+.cable .plug::after{content:"";position:absolute;top:50%;width:14px;height:12px;margin-top:-6px;background:#0d0e10;border-radius:3px}
+.cable .plug.l::after{right:-12px} .cable .plug.r::after{left:-12px}
+.cable.out .wire{opacity:.28;stroke-dasharray:6 7}
+.cable.out .plug.r{transform:translateX(16px) rotate(9deg)}
+.cable .wire{transition:opacity .12s}
+.cable .tag{position:absolute;left:50%;top:20px;transform:translateX(-50%);font-size:10px;color:#c9cdd4;background:#2a2d32;
+  border:1.5px solid var(--ink);border-radius:5px;padding:0 5px}
+
+.lockmask{position:absolute;inset:0;border-radius:var(--r-out);pointer-events:none;opacity:0;transition:opacity .12s;
+  background:repeating-linear-gradient(-55deg,rgba(224,53,43,.30) 0 12px,transparent 12px 24px)}
+.frame.locked .lockmask{opacity:1}
+.frame.locked .hit{pointer-events:none}
+
+/* ---------- 紧急泄压钮：A / C 平时锁死，泄压阶段才解锁 ---------- */
+.emg{position:absolute;left:34px;right:34px;bottom:52px;height:80px;border-radius:40px;border:var(--stroke) solid var(--ink);
+  background:#2f3238;box-shadow:0 var(--sink) 0 #15161a;opacity:.16;pointer-events:none;
+  transition:opacity .2s,transform .28s cubic-bezier(.2,1.6,.4,1);transform:scale(.92)}
+.frame.emgOn .emg{opacity:1;pointer-events:auto;transform:none}
+.emg .cap{position:absolute;inset:7px;border-radius:34px;border:var(--stroke) solid var(--ink);
+  background:radial-gradient(circle at 30% 25%,#ff8b82,var(--red) 55%,#a51f17);
+  box-shadow:0 var(--sink) 0 rgba(0,0,0,.55), inset -5px -7px 0 rgba(0,0,0,.25), inset 5px 6px 0 rgba(255,255,255,.35);
+  transition:transform var(--press) cubic-bezier(.2,1.5,.4,1),box-shadow var(--press) ease;
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  font:700 20px/1 "Microsoft YaHei",sans-serif;color:#fff;letter-spacing:4px;text-shadow:0 2px 0 rgba(0,0,0,.5)}
+.emg.down .cap{transform:translateY(var(--sink));box-shadow:0 0 0 rgba(0,0,0,.55), inset -3px -4px 0 rgba(0,0,0,.3), inset 3px 4px 0 rgba(255,255,255,.2)}
+.emg::before{content:"";position:absolute;inset:-9px;border-radius:54px;border:3px solid var(--red);opacity:0}
+.frame.emgOn .emg::before{opacity:.9;animation:ring .5s steps(2) infinite}
+@keyframes ring{50%{transform:scale(1.05);opacity:.15}}
+.emg .key{position:absolute;right:16px;top:50%;transform:translateY(-50%);font:700 11px/1 monospace;color:rgba(0,0,0,.55);
+  border:2px solid rgba(0,0,0,.45);border-radius:6px;padding:3px 6px;background:rgba(255,255,255,.55)}
+.emg .lock{position:absolute;left:0;right:0;top:-15px;text-align:center;font-size:10px;letter-spacing:2px;color:#8b919b}
+/* 解锁时换一句话：按钮已经能按了，再写「平时锁死」是误导 */
+.emg .lock .l1{display:none}
+.frame.emgOn .emg .lock .l0{display:none}
+.frame.emgOn .emg .lock .l1{display:inline}
+.frame.emgOn .emg .lock{color:#ff8b82}
+
+/* ---------- 耗电开关 ---------- */
+.bigbtn.pw .cap{background:radial-gradient(circle at 35% 28%,#fff3a0,var(--yellow) 58%,#b38e08);
+  display:flex;align-items:center;justify-content:center}
+.bigbtn.pw .cap svg{width:46px;height:46px}
+.bigbtn.pw.fired .cap{filter:brightness(1.5) saturate(1.4)}
+/* B 的紧急钮：平时灰着（按了算误触），泄压步才亮起并闪红圈 */
+#btnRed{opacity:.5}
+.frame.emgOn #btnRed{opacity:1}
+.frame.emgOn #btnRed::after{content:"";position:absolute;inset:-9px;border-radius:50%;
+  border:3px solid var(--red);opacity:.9;animation:ring .5s steps(2) infinite;pointer-events:none}
+
+/* ---------- AI 捣乱鬼 ---------- */
+.imp{position:absolute;left:8px;right:8px;top:44px;z-index:6;background:#17181b;border:var(--stroke) solid var(--ink);
+  border-radius:12px;padding:7px 10px;font-size:12px;line-height:1.5;color:#f4f5f7;box-shadow:0 4px 0 #0d0e10;
+  opacity:0;transform:translateY(-12px) rotate(-1.5deg);transition:opacity .2s,transform .28s cubic-bezier(.2,1.6,.4,1);pointer-events:none}
+.imp.on{opacity:1;transform:translateY(0) rotate(-1.5deg)}
+.imp b{color:#ff8b82}
+.imp .who{font-size:10px;letter-spacing:2px;color:#8b919b;display:block;margin-bottom:2px}
+#frameB .inner{position:absolute;inset:0;transition:transform .5s cubic-bezier(.3,1.4,.5,1)}
+/* 捣乱鬼翻面板：原来只有 transition，看不出「被整了」。改成一次带过冲和闪白的硬翻转。 */
+#frameB.flip .inner{animation:impFlip 620ms cubic-bezier(.3,1.4,.5,1) both}
+@keyframes impFlip{
+  0%{transform:rotate(0deg) scale(1);filter:brightness(1)}
+  28%{transform:rotate(96deg) scale(.86);filter:brightness(2) saturate(1.5)}
+  62%{transform:rotate(174deg) scale(1.05);filter:brightness(1.25)}
+  100%{transform:rotate(180deg) scale(1);filter:brightness(1)}}
+#frameB.flip{background:repeating-linear-gradient(45deg,#3c3f46 0 12px,#33363c 12px 24px)}
+
+/* ---------- C 屏停电 ---------- */
+.blackout{position:absolute;inset:0;border-radius:var(--r-out);background:#050506;z-index:4;display:none;
+  flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}
+.blackout.on{display:flex}
+.blackout .bolt{font-size:56px;line-height:1;color:var(--yellow);animation:bolt .3s steps(2) infinite}
+@keyframes bolt{50%{opacity:.15}}
+.blackout .t1{font-size:16px;letter-spacing:4px;color:#ff8b82}
+.blackout .t2{font-size:11px;color:#8b919b;line-height:1.7}
+.blackout .scan{position:absolute;left:0;right:0;height:3px;background:rgba(242,255,58,.5);animation:scan 1.4s linear infinite}
+@keyframes scan{0%{top:0}100%{top:100%}}
+
+/* ---------- 全局倒计时 ---------- */
+.gt{display:flex;align-items:center;gap:6px;font:700 20px/1 "Bahnschrift","DIN Alternate","Arial Narrow",sans-serif;
+  color:#f4f5f7;letter-spacing:1px;padding:2px 10px;border-radius:8px;background:#23252a;border:1.5px solid #353940}
+.gt.low{color:var(--red);border-color:var(--red);animation:cdPulse .45s steps(2) infinite}
+.gt small{font:400 10px/1 sans-serif;color:#8b919b;letter-spacing:1px}
+
+/* ---------- 战报称号 ---------- */
+.veil .medal{font-size:26px;font-weight:900;letter-spacing:3px;color:var(--yellow);
+  text-shadow:0 3px 0 #7a5c00;line-height:1.25}
+.veil .roast{font-size:12px;color:#ff8b82;line-height:1.6;max-width:270px}
+
+/* ---------- 泄压同步 HUD（三端共用） ----------
+   放在顶部那条警示带的位置：泄压时仪表本来就不重要，把位置让给「还差几端」。
+   弱网下服务端 10Hz 推快照，网络一抖进度条就跳 —— 所以进度用缓动追，不直接赋值。 */
+.vhud{position:absolute;left:10px;right:10px;top:6px;height:38px;display:none;align-items:center;gap:8px;
+  padding:0 9px;background:#17181b;border:2px solid var(--ink);border-radius:10px;z-index:4;
+  box-shadow:0 3px 0 #0d0e10;box-sizing:border-box}
+.vhud.on{display:flex}
+.vhud .dots{display:flex;gap:4px;flex:0 0 auto}
+.vhud .dots i{width:19px;height:19px;border-radius:50%;border:2px solid #3a3f47;background:#23252a;
+  display:grid;place-items:center;font:700 10px/1 "Bahnschrift","Arial Narrow",sans-serif;font-style:normal;color:#5a5f68}
+.vhud .dots i.on{background:#4be36a;border-color:#0c0c0e;color:#0c0c0e}
+.vhud .dots i.me{box-shadow:0 0 0 2px var(--yellow)}
+.vhud .msg{flex:1 1 auto;min-width:0;font-size:11px;color:#c9cdd4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vhud .msg b{color:var(--yellow)}
+.vhud .bar{flex:0 0 auto;width:62px;height:10px;border-radius:5px;background:#0c0c0e;
+  border:1.5px solid #2d3036;overflow:hidden}
+.vhud .bar i{display:block;height:100%;width:100%;transform-origin:left center;transform:scaleX(0);
+  background:linear-gradient(90deg,#3ec24a,#4be36a)}
+.vhud.desync .bar i{background:#ff5a4f}
+.vhud.desync .msg b{color:#ff8b82}
+/* 三端边框同步反馈：outline 不跟 box-shadow / ::after 打架，crit 和 win 态可以共存 */
+.frame.sync{outline:4px solid #4be36a;outline-offset:-4px;animation:syncPulse .7s ease-in-out infinite}
+@keyframes syncPulse{0%,100%{outline-color:#4be36a;outline-width:4px}50%{outline-color:#9dffb8;outline-width:6px}}
+.frame.desync{outline:4px solid #ff5a4f;outline-offset:-4px;animation:desyncBlink .32s steps(2) infinite}
+@keyframes desyncBlink{50%{outline-color:#ffb3ad;outline-width:6px}}
+
+/* ---------- C 手册 ---------- */
+.book{position:absolute;left:14px;right:14px;top:48px;bottom:150px;border:var(--stroke) solid var(--ink);border-radius:10px;
+  background:var(--paper);box-shadow:0 var(--sink) 0 #15161a, inset 0 0 60px rgba(120,90,40,.35);
+  perspective:900px;overflow:hidden}
+.book::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:26px;margin-left:-13px;
+  background:linear-gradient(90deg,transparent,rgba(90,60,20,.30) 45%,rgba(60,40,10,.5) 50%,rgba(90,60,20,.30) 55%,transparent)}
+.page{position:absolute;inset:0;padding:22px 12px 62px;display:flex;flex-direction:column;justify-content:flex-start;gap:14px;
+  font-family:"KaiTi","STKaiti","Kaiti SC","华文楷体","楷体","AR PL UKai CN","FangSong","STFangsong",serif;color:#2a2018;
+  transition:transform 420ms cubic-bezier(.3,1.2,.5,1),opacity 200ms;transform-origin:50% 50%}
+.page .spread{display:grid;grid-template-columns:1fr 1fr;gap:10px 26px}
+.page.hide{transform:rotateY(-88deg) scale(.96);opacity:0;pointer-events:none}
+.rule{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 2px;opacity:.45;transition:opacity .2s}
+.rule.active{opacity:1}
+.rule .ico{width:100%;height:150px}
+.page[data-n="3"] .rule .ico{height:96px}
+.page[data-n="3"] .rule{padding:4px 2px;gap:4px}
+.rule .ico svg{width:100%;height:100%;overflow:visible}
+.rule .sym{width:58px;height:54px}
+.rule .sym svg{width:100%;height:100%;overflow:visible}
+.rule .txt{position:relative;font-size:18px;font-weight:700;line-height:1.35;text-align:center;padding:2px 8px;z-index:1}
+.rule .hl{position:absolute;left:0;right:0;bottom:1px;height:58%;background:var(--hl);transform:scaleX(0);transform-origin:left;
+  transition:transform 340ms ease;z-index:0;mix-blend-mode:multiply;border-radius:2px}
+.rule.active .hl{transform:scaleX(1)}
+.rule .sub{font-size:11px;color:#6b573c;text-align:center;line-height:1.25}
+.note{position:absolute;left:10px;right:10px;bottom:26px;font-size:13px;color:#b3261e;text-align:center;
+  font-family:"KaiTi","STKaiti","Kaiti SC","华文楷体","楷体","AR PL UKai CN","FangSong","STFangsong",serif;transform:rotate(-1.4deg)}
+.pg{position:absolute;left:0;right:0;bottom:7px;text-align:center;font-size:11px;color:#7b6646;letter-spacing:2px}
+.arrow{position:absolute;left:50%;top:150px;width:60px;height:60px;margin-left:-30px;pointer-events:none}
+
+/* ---------- 待机 / 结算 ---------- */
+.veil{position:absolute;inset:0;border-radius:var(--r-out);background:rgba(12,12,14,.86);display:none;
+  flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center;z-index:5}
+.veil.on{display:flex}
+.veil h2{margin:0;font-size:20px;letter-spacing:3px;color:var(--yellow)}
+.veil p{margin:0;font-size:12px;color:#aeb4be;line-height:1.7}
+.veil .big{font:700 82px/1 "Bahnschrift","DIN Alternate","Arial Narrow",sans-serif;color:var(--yellow);
+  text-shadow:0 5px 0 #7a5c00}
+.veil .rows{width:100%;display:grid;grid-template-columns:1fr auto;gap:5px 10px;font-size:12px;color:#c9cdd4;text-align:left;
+  border:2px solid #2d3036;border-radius:10px;padding:9px 11px;background:#1c1e22}
+.veil .rows b{text-align:right;color:#f4f5f7}
+.veil .who{font-size:11px;letter-spacing:4px;color:#8b919b}
+.veil .vrow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.veil .vrow .btn{padding:9px 14px;font-size:13px}
+
+/* ---------- 报文控制台 ---------- */
+.console{width:100%;max-width:1180px;background:#121316;border:2.5px solid var(--ink);border-radius:14px;
+  box-shadow:0 5px 0 #0d0e10;overflow:hidden}
+.console .hd{display:flex;align-items:center;gap:8px;padding:7px 12px;background:#1f2125;font-size:12px;color:#aeb4be}
+.console .hd b{color:#f4f5f7}
+.console .hd .dot{width:8px;height:8px;border-radius:50%;background:#4be36a;box-shadow:0 0 8px #4be36a}
+.console .bd{height:168px;overflow:auto;padding:8px 12px;font:12px/1.6 "Cascadia Mono",Consolas,monospace}
+.console .ln{white-space:pre-wrap;word-break:break-all;color:#8b919b}
+.console .ln b{color:#4be36a} .console .ln i{color:#f2c81e;font-style:normal} .console .ln u{color:#ff8b82;text-decoration:none}
+
+/* ---------- 战报 ---------- */
+.sheet{position:fixed;inset:0;background:rgba(8,8,10,.9);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+.sheet.on{display:flex}
+.sheet .box{display:flex;flex-direction:column;gap:10px;align-items:center;max-height:100%}
+.sheet img{max-height:72vh;border-radius:12px;border:2.5px solid var(--ink);box-shadow:0 6px 0 #000}
+.sheet .acts{display:flex;gap:10px;align-items:center;font-size:12px;color:#aeb4be}
+/* ---------- 落地页：路人打开域名的第一屏 ---------- */
+.home{position:fixed;inset:0;z-index:45;display:none;overflow:auto;
+  background:#17181b;background-image:radial-gradient(#23252a 1px,transparent 1px);background-size:18px 18px}
+.home.on{display:block}
+.home .box{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:16px;padding:22px 16px;text-align:center;max-width:100%;box-sizing:border-box}
+.home .logo{font-size:34px;font-weight:900;letter-spacing:6px;color:var(--yellow);text-shadow:0 4px 0 #7a5c00;line-height:1.1}
+.home .logo span{display:block;font-size:12px;letter-spacing:1px;color:#aeb4be;font-weight:400;text-shadow:none;margin-top:10px}
+.home .pitch{font-size:14px;color:#d9dce2;line-height:1.8;max-width:320px}
+.home .pitch b{color:var(--yellow)}
+.home .roles{display:flex;gap:8px;justify-content:center;width:100%;max-width:340px}
+.home .rc{flex:1 1 0;min-width:0;border:2.5px solid var(--ink);border-radius:14px;padding:10px 2px;background:#23252a;
+  box-shadow:0 4px 0 #0d0e10;display:flex;flex-direction:column;align-items:center;gap:3px;overflow:hidden}
+.home .rc i{font-style:normal;font:700 24px/1 "Bahnschrift","Arial Narrow",sans-serif}
+.home .rc b{font-size:11px;color:#d9dce2;white-space:nowrap}
+.home .rc em{font-style:normal;font-size:10px;color:#8b919b;line-height:1.4}
+.home .rc.a i{color:#5fb2ff} .home .rc.b i{color:#ff8b82} .home .rc.c i{color:var(--yellow)}
+.home .go{display:flex;flex-direction:column;gap:10px;align-items:stretch;width:100%;max-width:340px}
+.home .go .btn{width:100%;padding:14px;font-size:16px}
+.home .join{display:flex;gap:8px;width:100%}
+.home .join input{flex:1 1 0;min-width:0;width:100%;border:2.5px solid var(--ink);border-radius:12px;background:#23252a;color:#f4f5f7;
+  font:700 18px/1 "Bahnschrift","Arial Narrow",sans-serif;letter-spacing:5px;text-align:center;padding:12px 6px;outline:none;
+  box-shadow:0 var(--sink) 0 #0d0e10;text-transform:uppercase}
+.home .join input::placeholder{letter-spacing:0;font-size:12px;color:#6b717b;font-weight:400}
+.home .join input:focus{border-color:var(--yellow)}
+.home .join .btn{flex:0 0 auto;width:auto;padding:12px 18px;font-size:15px;white-space:nowrap}
+.home .meta{font-size:11px;color:#7d838d;line-height:1.8;max-width:320px}
+.home .meta b{color:#aeb4be}
+
+/* ---------- 联机模式 ---------- */
+/* ---------- 联机模式：只显示自己那一屏 ----------
+   同屏三列布局在联机下完全不用，这里把它收干净 */
+body.net .col{display:none}
+body.net .col.mine{display:flex}
+/* 观战视角（路演投屏）：三屏全开。手机各玩各的，大屏看全貌。 */
+body.net.watch .col{display:flex}
+body.net.watch .netbar .mute{display:none}
+body.net .hint, body.net .top, body.net #btnReset{display:none}
+/* 「召唤捣乱鬼」默认隐藏（真机游玩不该有调试按钮）；?dbg=1 彩排时放出来 */
+body.net #btnImp{display:none}
+body.net.dbg #btnImp{display:inline-flex}
+body.net #stage{gap:0}
+body.net #stageWrap{padding:0}
+.netbar{display:none;width:100%;max-width:420px;align-items:center;gap:8px;flex-wrap:wrap;
+  background:#1f2125;border:2.5px solid var(--ink);border-radius:14px;padding:8px 12px;box-shadow:0 5px 0 #0d0e10;font-size:12px}
+body.net .netbar{display:flex}
+.netbar .me{font-weight:700;color:var(--yellow)}
+.netbar .st{display:flex;align-items:center;gap:5px;color:#aeb4be}
+.netbar .mute{margin-left:auto;background:#2b2e34;border:1.5px solid #353940;color:#aeb4be;border-radius:8px;
+  font:11px/1 inherit;padding:5px 9px;cursor:pointer}
+.netbar .mute.off{color:#7d838d;text-decoration:line-through}
+.netbar .dot{width:8px;height:8px;border-radius:50%;background:#4be36a}
+.netbar .dot.off{background:var(--red);animation:cdPulse .5s steps(2) infinite}
+.netbar .dot.wait{background:var(--yellow)}
+.lobby{position:fixed;inset:0;background:rgba(12,12,14,.94);z-index:40;display:none;
+  flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;text-align:center}
+.lobby.on{display:flex}
+.lobby h2{margin:0;font-size:22px;letter-spacing:4px;color:var(--yellow)}
+.lobby .sub{font-size:12px;color:#aeb4be;line-height:1.8;max-width:340px}
+.lobby .code{font:700 54px/1 "Bahnschrift","DIN Alternate","Arial Narrow",sans-serif;letter-spacing:10px;
+  color:#f4f5f7;background:#23252a;border:2.5px solid var(--ink);border-radius:16px;padding:14px 22px 14px 30px;
+  box-shadow:0 5px 0 #0d0e10;user-select:all}
+.lobby canvas{border-radius:10px;border:2.5px solid var(--ink);background:#fff;box-shadow:0 5px 0 #0d0e10;image-rendering:pixelated}
+.lobby .qrwrap{border-radius:10px;border:2.5px solid var(--ink);background:#fff;box-shadow:0 5px 0 #0d0e10;
+  padding:6px;line-height:0}
+.lobby .qrwrap svg{display:block}
+.lobby .warn{font-size:11px;line-height:1.7;color:#ff8b82;background:#2a1c1c;border:1.5px solid #5a2a2a;
+  border-radius:8px;padding:7px 10px;max-width:340px}
+.lobby .warn b{color:var(--yellow)}
+/* 房主设置行 + 观战小码 */
+.lobby .opts{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;max-width:340px}
+.lobby .opt{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#aeb4be;
+  background:#1c1e22;border:1.5px solid #2d3036;border-radius:8px;padding:6px 9px;cursor:pointer;user-select:none}
+.lobby .opt input{width:14px;height:14px;margin:0;accent-color:#f2c81e;cursor:pointer}
+.lobby .opt.on{color:#f4f5f7;border-color:#5a5f68}
+.lobby .btn.sm{padding:6px 10px;font-size:11px;font-weight:400}
+.lobby .watchqr{display:flex;flex-direction:column;align-items:center;gap:6px}
+.lobby .qrwrap.sm{padding:4px}
+.lobby .qrwrap.sm svg{display:block;width:110px;height:110px}
+.lobby .skip{font-size:11px;color:#8b919b;background:none;border:none;text-decoration:underline;cursor:pointer;padding:4px}
+/* ICP 备案号：固定在底部，不参与舞台缩放，不遮挡任何操作区 */
+.beian{position:fixed;left:0;right:0;bottom:0;z-index:35;text-align:center;padding:4px 8px;
+  font-size:10px;line-height:1.4;background:rgba(12,12,14,.82);pointer-events:none}
+.beian a{color:#6f747d;text-decoration:none;pointer-events:auto}
+.beian a:hover{color:#aeb4be}
+.lobby .url{font:11px/1.5 "Cascadia Mono",Consolas,monospace;color:#8b919b;word-break:break-all;max-width:340px;
+  background:#1c1e22;border:1.5px solid #2d3036;border-radius:8px;padding:6px 9px;user-select:all}
+.seats{display:flex;gap:10px}
+.seat{width:96px;border:2.5px solid var(--ink);border-radius:14px;padding:9px 6px;background:#23252a;
+  box-shadow:0 4px 0 #0d0e10;display:flex;flex-direction:column;align-items:center;gap:4px}
+.seat .r{font:700 26px/1 "Bahnschrift","Arial Narrow",sans-serif;color:#5a5f68}
+.seat .n{font-size:11px;color:#8b919b}
+.seat .s{font-size:10px;color:#8b919b}
+.seat.on{background:#2a2d32}
+.seat.on .r{color:var(--yellow)}
+.seat.on .s{color:#4be36a}
+.seat.me{border-color:var(--yellow)}
+.seat.drop .r{color:#8b919b}
+.seat.drop .s{color:var(--red)}
+/* 机器人补位 / 掉线由 AI 代打：跟「真人在线」必须一眼分得开，
+   否则玩家会以为队友在摸鱼，实际对面根本没人 */
+.seat.bot{background:#22262d;border-style:dashed;border-color:#4a5160}
+.seat.bot .r{color:#8fb7ff}
+.seat.bot .s{color:#8fb7ff}
+.seat.ai .s{color:#ffb347}
+.seat .tag{font-size:9px;letter-spacing:1px;color:#0c0c0e;background:#8fb7ff;border-radius:5px;padding:1px 5px}
+.seat.ai .tag{background:#ffb347}
+.lobby .acts{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.lobby .tip{font-size:11px;color:#7d838d;line-height:1.7;max-width:340px}
+
+/* ---------- 连不上服务器的兜底面板 ---------- */
+.fail{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+  background:rgba(8,8,10,.94);padding:20px}
+.fail.on{display:flex}
+.fail .box{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;max-width:340px}
+.fail h2{margin:0;font-size:20px;letter-spacing:3px;color:#ff8b82}
+.fail p{margin:0;font-size:13px;color:#d9dce2;line-height:1.8}
+.fail p b{color:var(--yellow)}
+.fail .acts{display:flex;flex-direction:column;gap:10px;width:100%}
+.fail .acts .btn{width:100%}
+.fail p.auto{font-size:12px;color:#ffb347;min-height:0}
+.fail p.auto:empty{display:none}
+
+/* ---------- 选角页 ---------- */
+.pick{position:fixed;inset:0;background:rgba(12,12,14,.96);z-index:42;display:none;overflow:auto}
+.pick.on{display:block}
+/* 选角页盖住一切：联机状态栏、调试提示都不该透出来 */
+body.picking .netbar, body.picking .top, body.picking .hint,
+body.picking .console, body.picking #stageWrap{display:none !important}
+body.picking{overflow:hidden}
+.pick .box{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:14px;padding:22px 16px;text-align:center;box-sizing:border-box}
+.pick h2{margin:0;font-size:22px;letter-spacing:4px;color:var(--yellow)}
+.pick .sub{font-size:13px;color:#d9dce2;line-height:1.8;max-width:320px}
+.pick .sub b{color:var(--yellow)}
+.pick .cards{display:flex;flex-direction:column;gap:10px;width:100%;max-width:340px}
+.pick .card{display:flex;align-items:center;gap:12px;text-align:left;width:100%;cursor:pointer;
+  border:2.5px solid var(--ink);border-radius:16px;padding:12px 14px;background:#23252a;color:#f4f5f7;
+  box-shadow:0 5px 0 #0d0e10;font-family:inherit;transition:transform .09s,box-shadow .09s}
+.pick .card:active{transform:translateY(var(--sink));box-shadow:0 0 0 #0d0e10}
+.pick .card .l{flex:0 0 auto;width:46px;height:46px;border-radius:12px;display:grid;place-items:center;
+  font:700 26px/1 "Bahnschrift","Arial Narrow",sans-serif;background:#17181b;border:2.5px solid var(--ink)}
+.pick .card.a .l{color:#5fb2ff} .pick .card.b .l{color:#ff8b82} .pick .card.c .l{color:var(--yellow)}
+.pick .card .m{flex:1 1 auto;min-width:0}
+.pick .card .m b{display:block;font-size:15px;margin-bottom:3px}
+.pick .card .m span{display:block;font-size:11px;color:#aeb4be;line-height:1.6}
+.pick .card .st{flex:0 0 auto;font-size:11px;padding:4px 9px;border-radius:8px;background:#2b2e34;color:#8b919b;
+  border:1.5px solid #353940;white-space:nowrap}
+.pick .card.free .st{background:#1d3a26;color:#4be36a;border-color:#2c5a39}
+.pick .card.mine .st{background:#3a3212;color:var(--yellow);border-color:#6a5a1e}
+.pick .card.taken{opacity:.45;cursor:not-allowed}
+.pick .card.taken:active{transform:none;box-shadow:0 5px 0 #0d0e10}
+.pick .foot{font-size:11px;color:#7d838d;line-height:1.8;max-width:320px}
+.pick .foot b{color:#aeb4be}
+.pick .skip{font-size:12px;color:#8b919b;background:none;border:none;text-decoration:underline;cursor:pointer;padding:6px}
+.solo{font-size:11px;color:#8b919b}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#23252a;border:2px solid var(--ink);
+  border-radius:10px;padding:8px 14px;font-size:12px;color:#f4f5f7;opacity:0;transition:opacity .25s;z-index:60;pointer-events:none}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+
+<!-- ===== 正式版入口提示（2026-12-08 加入）=====
+     本文件是早期「三端同屏」单机演练 Demo，不是正式版。
+     正式版流程：门户页（规则 + 二维码）→ 手机扫码 → 玩家界面。
+     入口：http://<电脑局域网IP>:3001/   由后端服务（apps/server）托管。 -->
+<style>
+#legacy-banner{
+  position:sticky; top:0; z-index:9999;
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  padding:9px 14px;
+  background:#e0352b; color:#fff;
+  font:700 13px/1.45 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  border-bottom:2.5px solid #0c0c0e;
+}
+#legacy-banner .lb-txt{flex:1 1 220px;min-width:0}
+#legacy-banner .lb-txt small{display:block;font-weight:500;opacity:.92;font-size:12px}
+#legacy-banner a{
+  flex:0 0 auto; padding:6px 12px; border-radius:10px;
+  background:#f2c81e; color:#0c0c0e; text-decoration:none;
+  border:2.5px solid #0c0c0e; box-shadow:0 3px 0 #0c0c0e; font-weight:800;
+}
+#legacy-banner a:active{transform:translateY(2px);box-shadow:0 1px 0 #0c0c0e}
+#legacy-banner button{
+  flex:0 0 auto; padding:6px 9px; border-radius:10px; cursor:pointer;
+  background:transparent; color:#fff; border:2px solid rgba(255,255,255,.7); font:700 12px/1 inherit;
+}
+</style>
+<div id="legacy-banner">
+  <div class="lb-txt">
+    ⚠️ 这是早期「三端同屏」单机演练 Demo，不是正式版
+    <small id="lb-addr">正式版入口：http://&lt;电脑局域网IP&gt;:3001/（门户页 → 扫码 → 玩家界面）</small>
+  </div>
+  <a id="lb-go" href="#">打开正式版</a>
+  <button type="button" onclick="document.getElementById('legacy-banner').style.display='none'">知道了</button>
+</div>
+<script>
+(function () {
+  // 正式版跑在 3001 端口；本页可能是 file:// 双击打开，或老 server.js 的 8080 端口。
+  var PORT = '3001';
+  var a = document.getElementById('lb-go');
+  var tip = document.getElementById('lb-addr');
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    var origin = location.protocol + '//' + location.hostname + ':' + PORT + '/';
+    a.href = origin;
+    tip.textContent = '正式版入口：' + origin;
+  } else {
+    // file:// 打开时没有主机名可拼，隐藏按钮，只留文字说明
+    a.style.display = 'none';
+  }
+})();
+</script>
+
+<div class="top">
+  <h1><b>错位视野</b> · 三端同屏 Demo</h1>
+  <span class="tag">阶段：3 波危机 / 长按泄压 / 结算</span>
+  <span class="tag">前端零逻辑 · 判定全在后端</span>
+  <div class="room">
+    <span class="tag">房间</span>    <span class="no" id="roomNo">----</span>
+    <span class="qrbox" id="topQrBox" title="扫码进房 · 手机连同一 Wi-Fi"></span>
+    <span class="tag" id="topLocalTag" style="display:none" title="双击 index.html 打开的是本地演示版，没有联机服务">本地演示</span>
+    <span class="gt" id="gt"><small>剩余</small><span id="gtNum">90</span><small>秒</small></span>
+    <button class="btn ghost" id="btnImp" title="手动触发 AI 捣乱鬼，路演用">召唤捣乱鬼</button>
+    <button class="btn" id="btnStart">开始演练</button>
+    <button class="btn ghost" id="btnReset">重置</button>
+  </div>
+</div>
+
+<div class="hint">
+  <b>键盘（笔记本演示用）</b>：<kbd>Q</kbd> 红钮 · <kbd>P</kbd> 耗电开关（<b>会断 C 的电</b>） · <kbd>A</kbd><kbd>D</kbd> 左右阀门 · <kbd>Z</kbd> 滑杆 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 红/蓝/黄线缆 · <kbd>9</kbd> A 紧急钮 · <kbd>0</kbd> C 紧急钮 · <kbd>空格</kbd> 开始。
+  泄压需 <b>A/B/C 三端齐按</b>：<kbd>9</kbd>+<kbd>Q</kbd>+<kbd>0</kbd> 三键同按，手机端三人各按各的。<b>A 只出符号、C 只出规则、B 什么都不给。</b>
+</div>
+
+<div class="home" id="home">
+ <div class="box">
+  <div class="logo">错位视野<span>三 人 一 局 · 谁 都 不 能 看 别 人 的 屏 幕</span></div>
+  <div class="pitch">90 秒内修好快炸的飞船。<br>你看到的和别人<b>完全不同</b>，只能靠嘴吼。</div>
+  <div class="roles">
+    <div class="rc a"><i>A</i><b>监控雷达员</b><em>看得见<br>摸不着</em></div>
+    <div class="rc b"><i>B</i><b>疯狂操作手</b><em>摸得着<br>看不懂</em></div>
+    <div class="rc c"><i>C</i><b>残缺手册员</b><em>懂规则<br>不知现场</em></div>
+  </div>
+  <div class="go">
+    <button class="btn" id="homeCreate">建房 · 我当房主</button>
+    <div class="join">
+      <input id="homeCode" maxlength="4" placeholder="有房间号？输入" autocomplete="off">
+      <button class="btn ghost" id="homeJoin">进房</button>
+    </div>
+  </div>
+  <div class="meta">一个人也能先试试：建房后点「单人试玩」<br>凑齐 <b>3 人</b>才能正式开局</div>
+ </div>
+</div>
+
+<div class="netbar" id="netbar">
+  <span>房间 <b class="me" id="nbRoom">----</b></span>
+  <span>你是 <b class="me" id="nbRole">-</b></span>
+  <span id="nbBot" style="display:none;color:#8fb7ff"></span>
+  <button class="mute" id="nbMute" title="声音开关">声音 开</button>
+  <span class="st"><span class="dot" id="nbDot"></span><span id="nbSt">连接中</span></span>
+</div>
+
+<!-- ============ 连不上服务器的兜底：不能白屏 ============ -->
+<div class="fail" id="fail">
+ <div class="box">
+  <h2>连不上服务器</h2>
+  <p id="failMsg">已经重试了好几次都没连上。<br>可能是<b>手机和电脑不在同一个 Wi-Fi</b>，或者服务没启动。</p>
+  <div class="acts">
+    <button class="btn" id="failRetry">再试一次</button>
+    <button class="btn ghost" id="failLocal">不等了 · 先玩本地同屏版</button>
+  </div>
+  <p id="failAuto" class="auto"></p>
+  <p style="font-size:11px;color:#7d838d">本地同屏版是三屏摆在一台设备上，不能联机，但玩法完整。</p>
+ </div>
+</div>
+
+<!-- ============ 选角页：扫码后先选角色 ============ -->
+<div class="pick" id="pick">
+ <div class="box">
+  <h2>选 个 角 色</h2>
+  <div class="sub">三个人各拿一个角色，<b>谁都不能看别人的屏幕</b>。<br>先到先得，被占了就换一个。</div>
+  <div class="cards" id="pickCards"></div>
+  <div class="foot" id="pickFoot">选完就能看到自己的屏幕。<br>开局前都可以换。</div>
+  <button class="skip" id="pickSkip">先进大厅看看</button>
+ </div>
+</div>
+
+<div class="lobby" id="lobby">
+  <h2>错位视野</h2>
+  <div class="sub" id="lobbySub">把这张二维码给队友扫，或者把房间号报给他们。<br>三人到齐才能开局。</div>
+  <div class="code" id="lobbyCode">----</div>
+  <div class="qrwrap" id="lobbyQrWrap"><canvas id="lobbyQr" width="25" height="25"></canvas></div>
+  <div class="url" id="lobbyUrl"></div>
+  <div class="warn" id="lobbyWarn" style="display:none"></div>
+  <div class="seats" id="seats"></div>
+  <div class="acts">
+    <button class="btn" id="lobbyStart">开始演练</button>
+    <button class="btn ghost" id="lobbySolo">单人试玩</button>
+    <button class="btn ghost" id="lobbyQuit">退出房间</button>
+  </div>
+  <!-- 房主专属设置：捣乱鬼自动触发开关 + 观战快捷入口 -->
+  <div class="opts" id="lobbyOpts" style="display:none">
+    <label class="opt" id="impOpt" title="对局中 AI 随机翻转面板，给队伍制造混乱">
+      <input type="checkbox" id="chkImp" checked><span>AI 捣乱鬼自动出场</span>
+    </label>
+    <button class="btn ghost sm" id="btnWatchLink" title="复制观战链接，投屏用">复制观战链接</button>
+    <button class="btn ghost sm" id="btnWatchQR" title="显示观战二维码">观战码</button>
+  </div>
+  <div class="watchqr" id="watchQrBox" style="display:none">
+    <div class="qrwrap sm" id="watchQrWrap"></div>
+    <div class="url" id="watchQrUrl"></div>
+    <button class="skip" id="watchQrClose">收起</button>
+  </div>
+  <div class="tip" id="lobbyTip">自己再开两个标签页打开这个地址，就能模拟三台手机。<br>进去后各自选一个角色，先到先得。</div>
+</div>
+
+<!-- ICP 备案号悬挂位。法规要求：取得备案号后必须在页面底部展示并链接到工信部网站，
+     未按要求悬挂会被责令限期改正，逾期不改罚款 5000–10000 元。
+     拿到备案号后把下面的 ICP_NO 填上即可；留空时整块不显示（备案前域名本来也不对外访问）。 -->
+<div class="beian" id="beian" style="display:none">
+  <a href="https://beian.miit.gov.cn" target="_blank" rel="noopener noreferrer" id="beianLink"></a>
+</div>
+
+<div id="stageWrap"><div id="stage">
+
+  <!-- ============ A 监控雷达员 ============ -->
+  <div class="col" data-role="A">
+    <div class="role"><b>A</b> 监控雷达员 <i>纯展示 · 不可交互</i></div>
+    <div class="frame" id="frameA">
+      <div class="screw" style="left:12px;top:12px"></div><div class="screw" style="right:12px;top:12px"></div>
+      <div class="screw" style="left:12px;bottom:12px"></div><div class="screw" style="right:12px;bottom:12px"></div>
+      <div class="hz" style="left:62px;right:62px;top:8px;height:36px"></div>
+      <div class="vhud" id="vhudA"><div class="dots"><i data-k="A">A</i><i data-k="B">B</i><i data-k="C">C</i></div>
+        <div class="msg" id="vhudMsgA"></div><div class="bar"><i id="vhudBarA"></i></div></div>
+
+      <div class="gauge" id="gA1" style="left:14px;top:58px">
+        <svg viewBox="0 0 150 120"><path class="face" d="M12 100 A63 63 0 0 1 138 100 L138 104 L12 104Z" fill="#eceae3"/>
+          <path d="M22 100 A53 53 0 0 1 40 54" fill="none" stroke="#3ec24a" stroke-width="13"/>
+          <path d="M40 54 A53 53 0 0 1 110 54" fill="none" stroke="#f2c81e" stroke-width="13"/>
+          <path d="M110 54 A53 53 0 0 1 128 100" fill="none" stroke="#e0352b" stroke-width="13"/>
+          <g stroke="#0c0c0e" stroke-width="2.5" stroke-linecap="round">
+            <path d="M25 100h12M30 73l10 6M53 52l6 10M97 52l-6 10M120 73l-10 6M113 100h12"/></g>
+          <path d="M12 100 A63 63 0 0 1 138 100" fill="none" stroke="#0c0c0e" stroke-width="2.5"/></svg>
+        <div class="lbl">压力</div><div class="needle" id="nA1"></div><div class="hub"></div><div class="cap"></div>
+      </div>
+      <div class="gauge" id="gA2" style="right:14px;top:58px">
+        <svg viewBox="0 0 150 120"><path class="face" d="M12 100 A63 63 0 0 1 138 100 L138 104 L12 104Z" fill="#eceae3"/>
+          <path d="M22 100 A53 53 0 0 1 40 54" fill="none" stroke="#3ec24a" stroke-width="13"/>
+          <path d="M40 54 A53 53 0 0 1 110 54" fill="none" stroke="#f2c81e" stroke-width="13"/>
+          <path d="M110 54 A53 53 0 0 1 128 100" fill="none" stroke="#e0352b" stroke-width="13"/>
+          <g stroke="#0c0c0e" stroke-width="2.5" stroke-linecap="round">
+            <path d="M25 100h12M30 73l10 6M53 52l6 10M97 52l-6 10M120 73l-10 6M113 100h12"/></g>
+          <path d="M12 100 A63 63 0 0 1 138 100" fill="none" stroke="#0c0c0e" stroke-width="2.5"/></svg>
+        <div class="lbl">流量</div><div class="needle" id="nA2"></div><div class="hub"></div><div class="cap"></div>
+      </div>
+
+      <div class="lamp r" id="lampR" style="left:139px;top:228px;color:#ff5a4f"><div class="glow"></div></div>
+      <div class="lamp y" id="lampY" style="left:139px;top:318px;color:#ffd83a"><div class="glow"></div></div>
+
+      <div class="plate lever" id="lvA_L" style="left:16px;top:226px;width:104px;height:164px">
+        <div class="screw s" style="left:7px;top:7px"></div><div class="screw s" style="right:7px;top:7px"></div>
+        <div class="screw s" style="left:7px;bottom:7px"></div><div class="screw s" style="right:7px;bottom:7px"></div>
+        <div class="slot"></div><div class="knob"></div><div class="stem"></div>
+        <div class="cap">左阀 · 回显</div>
+      </div>
+      <div class="plate lever" id="lvA_R" style="right:16px;top:226px;width:104px;height:164px">
+        <div class="screw s" style="left:7px;top:7px"></div><div class="screw s" style="right:7px;top:7px"></div>
+        <div class="screw s" style="left:7px;bottom:7px"></div><div class="screw s" style="right:7px;bottom:7px"></div>
+        <div class="slot"></div><div class="knob"></div><div class="stem"></div>
+        <div class="cap">右阀 · 回显</div>
+      </div>
+
+      <div class="sign" id="sign">
+        <div class="title" id="signTitle">待命</div>
+        <div class="vent" id="signVent"></div>
+        <div class="sym" id="signSym"></div>
+        <div class="cd" id="signCd">--.-</div>
+        <div class="bar"><i id="signBar"></i></div>
+      </div>
+
+      <div class="emg hit" id="emgA"><div class="lock"><span class="l0">紧急泄压 · 平时锁死</span><span class="l1">三端齐按 · 误差 2 秒内</span></div><div class="cap">按住泄压<span class="key">9</span></div></div>
+      <div class="hz" style="left:16px;right:16px;bottom:14px;height:26px"></div>
+      <div class="veil" id="veilA"></div>
+    </div>
+  </div>
+
+  <!-- ============ B 疯狂操作手 ============ -->
+  <div class="col" data-role="B">
+    <div class="role"><b>B</b> 疯狂操作手 <i>6 控件 · 盲按 ≥72px</i></div>
+    <div class="frame" id="frameB">
+      <div class="inner" id="innerB">
+      <div class="screw" style="left:12px;top:12px"></div><div class="screw" style="right:12px;top:12px"></div>
+      <div class="screw" style="left:12px;bottom:12px"></div><div class="screw" style="right:12px;bottom:12px"></div>
+      <div class="hz" style="left:62px;right:62px;top:8px;height:36px"></div>
+      <div class="vhud" id="vhudB"><div class="dots"><i data-k="A">A</i><i data-k="B">B</i><i data-k="C">C</i></div>
+        <div class="msg" id="vhudMsgB"></div><div class="bar"><i id="vhudBarB"></i></div></div>
+
+      <div class="gauge" id="gB1" style="left:14px;top:54px">
+        <svg viewBox="0 0 150 120"><path class="face" d="M12 100 A63 63 0 0 1 138 100 L138 104 L12 104Z" fill="#eceae3"/>
+          <path d="M22 100 A53 53 0 0 1 40 54" fill="none" stroke="#3ec24a" stroke-width="13"/>
+          <path d="M40 54 A53 53 0 0 1 110 54" fill="none" stroke="#f2c81e" stroke-width="13"/>
+          <path d="M110 54 A53 53 0 0 1 128 100" fill="none" stroke="#e0352b" stroke-width="13"/>
+          <g stroke="#0c0c0e" stroke-width="2.5" stroke-linecap="round">
+            <path d="M25 100h12M30 73l10 6M53 52l6 10M97 52l-6 10M120 73l-10 6M113 100h12"/></g>
+          <path d="M12 100 A63 63 0 0 1 138 100" fill="none" stroke="#0c0c0e" stroke-width="2.5"/></svg>
+        <div class="lbl">压力</div><div class="needle" id="nB1"></div><div class="hub"></div><div class="cap"></div>
+      </div>
+      <div class="gauge" id="gB2" style="right:14px;top:54px">
+        <svg viewBox="0 0 150 120"><path class="face" d="M12 100 A63 63 0 0 1 138 100 L138 104 L12 104Z" fill="#eceae3"/>
+          <path d="M22 100 A53 53 0 0 1 40 54" fill="none" stroke="#3ec24a" stroke-width="13"/>
+          <path d="M40 54 A53 53 0 0 1 110 54" fill="none" stroke="#f2c81e" stroke-width="13"/>
+          <path d="M110 54 A53 53 0 0 1 128 100" fill="none" stroke="#e0352b" stroke-width="13"/>
+          <g stroke="#0c0c0e" stroke-width="2.5" stroke-linecap="round">
+            <path d="M25 100h12M30 73l10 6M53 52l6 10M97 52l-6 10M120 73l-10 6M113 100h12"/></g>
+          <path d="M12 100 A63 63 0 0 1 138 100" fill="none" stroke="#0c0c0e" stroke-width="2.5"/></svg>
+        <div class="lbl">流量</div><div class="needle" id="nB2"></div><div class="hub"></div><div class="cap"></div>
+      </div>
+
+      <div class="bigbtn r hit" id="btnRed" style="left:44px;top:188px"><div class="cap"></div><div class="key">Q · 紧急</div></div>
+      <div class="bigbtn pw hit" id="btnYel" style="right:44px;top:188px">
+        <div class="cap"><svg viewBox="0 0 46 46"><path d="M26 3L9 26h11l-3 17 19-24H24z" fill="#17181b" stroke="#0c0c0e" stroke-width="2.5" stroke-linejoin="round"/></svg></div>
+        <div class="key">P · 耗电</div>
+      </div>
+
+      <div class="plate lever hit" id="lvB_L" style="left:44px;top:336px;width:112px;height:142px;cursor:pointer">
+        <div class="screw s" style="left:7px;top:7px"></div><div class="screw s" style="right:7px;top:7px"></div>
+        <div class="screw s" style="left:7px;bottom:7px"></div><div class="screw s" style="right:7px;bottom:7px"></div>
+        <div class="slot" style="top:30px;height:84px"></div><div class="knob"></div><div class="stem" style="height:48px"></div>
+        <div class="cap">A · 左阀门</div>
+      </div>
+      <div class="plate lever hit" id="lvB_R" style="right:44px;top:336px;width:112px;height:142px;cursor:pointer">
+        <div class="screw s" style="left:7px;top:7px"></div><div class="screw s" style="right:7px;top:7px"></div>
+        <div class="screw s" style="left:7px;bottom:7px"></div><div class="screw s" style="right:7px;bottom:7px"></div>
+        <div class="slot" style="top:30px;height:84px"></div><div class="knob"></div><div class="stem" style="height:48px"></div>
+        <div class="cap">D · 右阀门</div>
+      </div>
+
+      <div class="slider hit" id="slider" style="left:38px;right:38px;top:508px">
+        <div class="track"></div><div class="handle" id="sliderHandle"></div>
+      </div>
+
+      <div class="cable hit" id="cbRed" style="top:566px" data-c="cableRed">
+        <svg viewBox="0 0 340 40"><path class="wire" d="M40 16 C110 38,230 38,300 16" fill="none" stroke="#e0352b" stroke-width="11" stroke-linecap="round"/></svg>
+        <div class="plug l"></div><div class="plug r"></div><div class="tag">1 · 红线</div>
+      </div>
+      <div class="cable hit" id="cbBlue" style="top:608px" data-c="cableBlue">
+        <svg viewBox="0 0 340 40"><path class="wire" d="M40 16 C110 38,230 38,300 16" fill="none" stroke="#2f7fd0" stroke-width="11" stroke-linecap="round"/></svg>
+        <div class="plug l"></div><div class="plug r"></div><div class="tag">2 · 蓝线</div>
+      </div>
+      <div class="cable hit" id="cbYel" style="top:650px" data-c="cableYellow">
+        <svg viewBox="0 0 340 40"><path class="wire" d="M40 16 C110 38,230 38,300 16" fill="none" stroke="#f2c81e" stroke-width="11" stroke-linecap="round"/></svg>
+        <div class="plug l"></div><div class="plug r"></div><div class="tag">3 · 黄线</div>
+      </div>
+
+      <div class="lockmask"></div>
+      </div>
+      <div class="imp" id="imp"></div>
+      <div class="veil" id="veilB"></div>
+    </div>
+  </div>
+
+  <!-- ============ C 残缺手册员 ============ -->
+  <div class="col" data-role="C">
+    <div class="role"><b>C</b> 残缺手册员 <i>涂鸦图鉴 · 不可交互</i></div>
+    <div class="frame" id="frameC">
+      <div class="screw" style="left:12px;top:12px"></div><div class="screw" style="right:12px;top:12px"></div>
+      <div class="screw" style="left:12px;bottom:12px"></div><div class="screw" style="right:12px;bottom:12px"></div>
+      <div class="hz" style="left:92px;right:92px;top:8px;height:30px"></div>
+      <div class="vhud" id="vhudC"><div class="dots"><i data-k="A">A</i><i data-k="B">B</i><i data-k="C">C</i></div>
+        <div class="msg" id="vhudMsgC"></div><div class="bar"><i id="vhudBarC"></i></div></div>
+
+      <div class="book" id="book"></div>
+
+      <div class="blackout" id="blackout">
+        <div class="scan"></div>
+        <div class="bolt">⚡</div>
+        <div class="t1">断 电</div>
+        <div class="t2"><b id="boWho">B</b> 乱按了耗电开关<br>手册黑屏 · 等 <b id="boSec">3</b> 秒重启</div>
+      </div>
+      <div class="emg hit" id="emgC" style="left:26px;right:26px"><div class="lock"><span class="l0">紧急泄压 · 平时锁死</span><span class="l1">三端齐按 · 误差 2 秒内</span></div><div class="cap">按住泄压<span class="key">0</span></div></div>
+      <div class="veil" id="veilC"></div>
+    </div>
+  </div>
+
+</div></div>
+
+<div class="console">
+  <div class="hd"><span class="dot"></span><b>模拟后端</b> · WebSocket 报文（前端只上报操作与时间戳，判定全在服务端）</div>
+  <div class="bd" id="log"></div>
+</div>
+
+<div class="sheet" id="sheet">
+  <div class="box">
+    <img id="sheetImg" alt="战报">
+    <div class="acts">
+      <button class="btn" id="btnSave">保存图片</button>
+      <button class="btn ghost" id="btnClose">关闭</button>
+      <span>手机端长按图片即可保存</span>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* =========================================================
+   模拟后端：唯一持有游戏状态与判定权的地方
+   三个「客户端」只做两件事：渲染快照 + 上报操作
+   ========================================================= */
+const RULES = {
+  tri : {sym:'tri',  text:'左阀门 上推',  need:{leverL:'up'},     page:0},
+  dia : {sym:'dia',  text:'滑杆 推到右',  need:{slider:'right'},  page:0},
+  dot : {sym:'dot',  text:'右阀门 下拉',  need:{leverR:'down'},   page:1},
+  sq  : {sym:'sq',   text:'拔掉 红线',    need:{cableRed:'out'},  page:1},
+  vent: {sym:'vent', text:'三端齐按 2 秒', need:'vent',            page:2}
+};
+const WAVES = [
+  {title:'第一波 · 符号识别', dur:14, steps:['tri','dia','sq']},
+  {title:'第二波 · 干扰升级', dur:11, steps:['dot','tri','sq','dia']},
+  {title:'第三波 · 长按泄压', dur:13, steps:['vent','dia','dot']}
+];
+const VENT_MS = 2000;      /* 需按住满 2 秒 */
+const VENT_TOL = 2000;     /* 三端按下时刻最大允许误差 */
+const TOTAL_SEC = 90;      /* 全局硬上限 */
+const BO_SEC = 3;          /* C 屏断电时长 */
+const IMP_TAUNTS = [
+  '把 <b>B</b> 的面板翻了 180°。B，你现在看到的上下是反的。',
+  '偷偷把 <b>B</b> 的阀门反了。往左其实是往右。',
+  '建议 <b>C</b> 换个说法重新指挥，你刚才那句我没听懂。',
+  '给 <b>A</b> 换了个新符号，猜猜是哪个。',
+  '警报是我加的，你们继续。'
+];
+
+const S = {
+  phase:'idle', wave:0, step:0, sym:null,
+  deadline:0, remaining:0, stepDur:14, hold:0,
+  pressure:18, flow:30, pTarget:18, fTarget:30,
+  ctrl:{btnRed:false,btnYel:false,leverL:'down',leverR:'up',slider:0,cableRed:true,cableBlue:true,cableYel:true},
+  emg:{A:false,B:false,C:false},
+  pressTs:{A:0,B:0,C:0},
+  vent:{state:'idle', diff:null, prog:0},
+  lockUntil:0, mistakes:0, misTouch:0, t0:0, t1:0, vents:0,
+  alarm:'none', flash:'', flashAt:0, log:[], page:0,
+  blackoutUntil:0, blackoutBy:'',
+  imp:{until:0, text:''}, flipUntil:0, impCount:0, swapUntil:0,
+  timeLeft:TOTAL_SEC, pwUsed:0
+};
+let now = () => performance.now();
+
+function ws(dir, payload){
+  const el = document.getElementById('log');
+  const d = document.createElement('div'); d.className='ln';
+  const t = ((now()-S.t0)/1000).toFixed(2).padStart(6,'0');
+  const tag = dir==='B→S' ? '<b>B→S</b>' : dir==='S→*' ? '<i>S→*</i>' : '<u>'+dir+'</u>';
+  d.innerHTML = t+' '+tag+' '+JSON.stringify(payload);
+  el.appendChild(d); el.scrollTop = el.scrollHeight;
+  if(el.children.length>90) el.removeChild(el.firstChild);
+}
+function logEv(type, note){ S.log.push({t:+((now()-S.t0)/1000).toFixed(2), type, note}); }
+
+/* ---------- 生命周期 ---------- */
+function startGame(){
+  resetState(); S.t0 = now(); S.phase='ready'; S.hold = now()+2600;
+  ws('S→*',{type:'phase',phase:'ready',room:roomNo,totalSec:TOTAL_SEC});
+  Sfx.ok();
+}
+function resetState(){
+  Object.assign(S,{phase:'idle',wave:0,step:0,sym:null,deadline:0,remaining:0,hold:0,pressure:18,flow:30,
+    pTarget:18,fTarget:30,lockUntil:0,mistakes:0,misTouch:0,t0:now(),t1:0,vents:0,alarm:'none',flash:'',log:[],page:0,
+    blackoutUntil:0,blackoutBy:'',flipUntil:0,impCount:0,swapUntil:0,timeLeft:TOTAL_SEC,pwUsed:0});
+  S.ctrl={btnRed:false,btnYel:false,leverL:'down',leverR:'up',slider:0,cableRed:true,cableBlue:true,cableYel:true};
+  S.emg={A:false,B:false,C:false}; S.pressTs={A:0,B:0,C:0};
+  S.vent={state:'idle',diff:null,prog:0}; S.imp={until:0,text:''};
+  document.getElementById('log').innerHTML='';
+}
+function enterWave(w){
+  S.wave=w; S.step=0; S.phase='playing'; setStep();
+  ws('S→*',{type:'wave',wave:w+1,title:WAVES[w].title});
+}
+function setStep(){
+  const W=WAVES[S.wave];
+  S.sym=W.steps[S.step]; S.stepDur=W.dur;
+  S.deadline=now()+W.dur*1000; S.remaining=W.dur; S.hold=0;
+  S.page=RULES[S.sym].page; S.vent={state:'idle',diff:null,prog:0};
+  S.emg={A:false,B:false,C:false}; S.pressTs={A:0,B:0,C:0}; S.ctrl.btnRed=false;
+  S.pTarget = S.sym==='vent' ? 46 : 24 + S.step*12 + S.wave*10;
+  S.fTarget = 28 + S.step*14 + S.wave*12;
+  ws('S→*',{type:'step',wave:S.wave+1,step:S.step+1,symbol:S.sym,deadlineMs:W.dur*1000});
+  Sfx.tick();
+}
+function solve(why){
+  const W=WAVES[S.wave];
+  logEv('ok', WAVES[S.wave].title+' 第'+(S.step+1)+'步 · '+RULES[S.sym].text+(why?'（'+why+'）':''));
+  S.flash='win'; S.flashAt=now(); Sfx.ok(); haptic('ok');
+  S.pressure=Math.max(10,S.pressure-14);
+  if(S.step>=W.steps.length-1){
+    S.phase = S.wave>=WAVES.length-1 ? 'over' : 'waveclear';
+    S.hold = now()+2200; S.t1 = S.phase==='over' ? now() : 0;
+    if(S.phase==='over'){ S.remaining=0; S.timeLeft=Math.max(0,TOTAL_SEC-(S.t1-S.t0)/1000); ws('S→*',{type:'result',awards:awards()}); }
+    else ws('S→*',{type:'waveclear',wave:S.wave+1});
+  }else{ S.step++; S.hold=now()+800; S.deadline=now()+800+WAVES[S.wave].dur*1000; S.sym=null; }
+}
+function penalty(kind, note){
+  S.mistakes++; S.flash='bad'; S.flashAt=now(); S.alarm='crit';
+  S.lockUntil=now()+1100;
+  logEv('miss', note);
+  ws('S→*',{type:'penalty',kind,note,mistakes:S.mistakes});
+  Sfx.bad(); haptic('penalty');
+}
+function rating(){
+  const sec=(S.t1-S.t0)/1000;
+  if(S.mistakes===0 && S.misTouch<=1 && sec<70) return 'S';
+  if(S.mistakes<=1 && S.misTouch<=4) return 'A';
+  if(S.mistakes<=3) return 'B';
+  return 'C';
+}
+/* ---------- AI 局后颁奖：称号 + 毒舌评语 ---------- */
+/* ---------- 称号：按本局表现从模板池里挑（与 server.js 的 AWARDS 保持一致） ----------
+   条件是「事实」，文案是「吐槽」。每局打乱候选顺序，连玩三局不会全是同一句。 */
+const AWARDS = {
+  A: [
+    { when: s => s.vents >= 2,                          title:'救场之神',     roast:'泄压两次全对，诺贝尔欠你一个奖。' },
+    { when: s => s.mistakes === 0 && s.sec < 60,        title:'人形仪表盘',   roast:'零失误，90 秒不到，你是来砸场子的吧。' },
+    { when: s => s.mistakes >= 3,                       title:'乌鸦嘴',       roast:'你报的每一个符号，都精准地把队友送进了坑。' },
+    { when: s => s.imps >= 2,                           title:'抗干扰体质',   roast:'捣乱鬼换了两次符号，你一次都没喊错。' },
+    { when: s => s.misTouch === 0 && s.mistakes === 0,  title:'活体投影仪',   roast:'你的屏幕是全队唯一没被污染的信息源。' },
+    { when: s => s.timeout,                             title:'最后的目击者', roast:'飞船炸的时候，你还在报符号。' }
+  ],
+  B: [
+    { when: s => s.blackout >= 2,                       title:'断电惯犯',     roast:'C 的屏幕是你亲手关的，记得道歉。' },
+    { when: s => s.imps >= 2,                           title:'被捣乱鬼盯上的男人', roast:'面板翻了两次，你居然还能按对。' },
+    { when: s => s.blackout === 0 && s.misTouch === 0,  title:'稳如老狗',     roast:'一次都没误触，机器人表示不服。' },
+    { when: s => s.misTouch >= 6,                       title:'手比脑子快',   roast:'你的手指有自己的想法，队友喊什么跟它没关系。' },
+    { when: s => s.mistakes === 0 && s.sec < 60,        title:'盲狙大师',     roast:'你按的东西，你自己都说不清是什么。' },
+    { when: s => s.timeout,                             title:'按键到最后一秒', roast:'飞船炸了，你的手还没离开面板。' }
+  ],
+  C: [
+    { when: s => s.selfBlackout,                        title:'自己把自己电了', roast:'这一局我建议你别说话。' },
+    { when: s => s.blackout >= 2,                       title:'背锅说明书',   roast:'你翻页的速度，比 B 按耗电开关慢了三拍。' },
+    { when: s => s.mistakes === 0 && s.sec < 60,        title:'活字典',       roast:'手册被撕成那样你还能查对，你以前是修飞船的吧。' },
+    { when: s => s.misTouch >= 6,                       title:'谜语人',       roast:'你喊的口令，B 一个字都没听懂。' },
+    { when: s => s.imps >= 2,                           title:'定海神针',     roast:'捣乱鬼在你眼皮底下改规则，你照查不误。' },
+    { when: s => s.timeout,                             title:'最后一页',     roast:'你翻到的那一页，正好是飞船爆炸的说明书。' }
+  ]
+};
+const AWARD_DEFAULT = {
+  A: { title:'首席背锅侠', roast:'我什么都没按错，全是队友干的。' },
+  B: { title:'无效指挥官', roast:'你喊的那三句，我一句都没执行。' },
+  C: { title:'人形说明书', roast:'手册翻得比我奶奶找老花镜还慢。' }
+};
+function pickAward(role, st){
+  const pool = AWARDS[role].slice();
+  for (let i = pool.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random()*(i+1));
+    const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+  }
+  const hit = pool.find(p => p.when(st));
+  return hit ? { title:hit.title, roast:hit.roast } : Object.assign({}, AWARD_DEFAULT[role]);
+}
+function awards(){
+  const sec = (S.t1 - S.t0)/1000;
+  const st = { sec, mistakes:S.mistakes, misTouch:S.misTouch, vents:S.vents,
+               blackout:S.pwUsed, imps:S.impCount,
+               timeout: S.netReason ? S.netReason === 'timeout' : S.timeLeft <= 0.01,
+               selfBlackout: S.blackoutBy === 'C' };
+  return { A:pickAward('A', st), B:pickAward('B', st), C:pickAward('C', st),
+           rating:rating(), sec:+sec.toFixed(1), mistakes:S.mistakes, misTouch:S.misTouch,
+           vents:S.vents, blackout:S.pwUsed, imps:S.impCount, waves:Math.min(3, S.wave+1) };
+}
+/* 联机模式下「拿不到官方结算」的占位：rating 为空 → 结算页显示「暂无评价」。
+   注意 rating 用空串而不是 null —— 结算页的 tail 靠 !r 判断。 */
+const NO_AWARDS = {
+  A:{ title:'暂无评价', roast:'本局结算数据已过期' },
+  B:{ title:'暂无评价', roast:'本局结算数据已过期' },
+  C:{ title:'暂无评价', roast:'本局结算数据已过期' },
+  rating:'', sec:0, mistakes:0, misTouch:0, vents:0, blackout:0, imps:0, waves:0
+};
+
+/* ---------- B / A / C 上报：只带操作与时间戳 ---------- */
+function localOp(control, action, value){
+  if(S.phase==='idle'||S.phase==='over') return;
+  if(now()<S.lockUntil) { haptic('lock'); return; }
+  const ts=+now().toFixed(0);
+  ws('B→S',{type:'op',control,action,value:value===undefined?null:value,ts});
+  const c=S.ctrl;
+  switch(control){
+    /* 紧急泄压钮：A / C 平时锁死，仅泄压步可用；B 的红钮同理 */
+    case 'emgA': case 'emgC': case 'btnRed':
+      if(action==='press'){
+        const who = control==='emgA' ? 'A' : control==='emgC' ? 'C' : 'B';
+        if(S.sym!=='vent' || S.hold){ if(control==='btnRed'){ S.misTouch++; penalty('误触','B 乱按紧急钮 · 非泄压阶段'); } return; }
+        if(!S.emg[who]){ S.emg[who]=true; S.pressTs[who]=now(); haptic('emgDown'); }
+      }else{
+        const who = control==='emgA' ? 'A' : control==='emgC' ? 'C' : 'B';
+        S.emg[who]=false; S.pressTs[who]=0;
+        if(!S.emg.A && !S.emg.B && !S.emg.C) S.vent={state:'idle',diff:null,prog:0};
+      }
+      break;
+    /* 耗电开关：按一次，C 屏断电 BO_SEC 秒 */
+    case 'btnYel':
+      if(action==='press'){
+        if(S.sym==='vent' && !S.hold){ S.misTouch++; penalty('误触','泄压阶段乱按耗电开关'); return; }
+        S.pwUsed++; S.blackoutUntil=now()+BO_SEC*1000; S.blackoutBy='B';
+        logEv('miss','B 按下耗电开关 → C 屏断电 '+BO_SEC+' 秒');
+        ws('S→*',{type:'blackout',by:'B',sec:BO_SEC,count:S.pwUsed});
+        Sfx.zap(); haptic('blackout');
+      }
+      break;
+    case 'leverL': case 'leverR':
+      c[control]=value; haptic('tap'); judge(control); break;
+    case 'slider':
+      c.slider=value; if(action==='commit') judge('slider'); break;
+    case 'cableRed': case 'cableBlue': case 'cableYel':
+      c[control]=!c[control]; haptic('tap'); judge(control); break;
+  }
+}
+function judge(control){
+  if(S.phase!=='playing'||!S.sym||S.hold) return;
+  const need=RULES[S.sym].need;
+  if(need==='vent'){ S.misTouch++; penalty('误触','泄压阶段乱动 '+control); return; }
+  const want=need[control];
+  if(!want){ S.misTouch++; penalty('误触','按错控件 '+control); return; }
+  let got;
+  if(control==='slider') got = S.ctrl.slider>=0.82 ? 'right' : 'left';
+  else if(control.startsWith('cable')) got = S.ctrl[control] ? 'in' : 'out';
+  else got = S.ctrl[control];
+  if(got===want) solve(); else { S.misTouch++; penalty('误触',''+control+' 方向错'); }
+}
+/* ---------- AI 捣乱鬼 ---------- */
+function summonImp(manual){
+  if(S.phase!=='playing') return;
+  const pick=IMP_TAUNTS[Math.floor(Math.random()*IMP_TAUNTS.length)];
+  S.imp={until:now()+4200, text:pick}; S.impCount++;
+  if(pick.indexOf('180')>0) S.flipUntil=now()+5200;
+  if(pick.indexOf('阀门反')>0) S.swapUntil=now()+5200;
+  if(pick.indexOf('新符号')>0) S.sym = Object.keys(RULES)[Math.floor(Math.random()*4)];
+  logEv('miss','AI 捣乱鬼：'+pick.replace(/<[^>]+>/g,''));
+  ws('S→*',{type:'imp',n:S.impCount,manual:!!manual});
+  Sfx.imp(); haptic('imp');
+}
+
+/* ---------- 服务端 tick：计时、泄压判定、压力演化 ---------- */
+function tick(){
+  const t=now();
+  if(S.phase==='ready' && t>=S.hold) enterWave(0);
+  else if(S.phase==='waveclear' && t>=S.hold) enterWave(S.wave+1);
+  else if(S.phase==='playing'){
+    /* 全局 90 秒硬上限 */
+    S.timeLeft = Math.max(0, TOTAL_SEC - (t-S.t0)/1000);
+    if(S.timeLeft<=0){
+      S.t1=t; S.phase='over'; S.sym=null; S.flash='bad'; S.flashAt=t; S.pressure=100;
+      logEv('miss','90 秒到点 · 飞船爆炸');
+      ws('S→*',{type:'result',reason:'timeout',awards:awards()}); Sfx.bad(); haptic('boom'); render(); return;
+    }
+    if(S.hold){ if(t>=S.hold) setStep(); }
+    else{
+      S.remaining=Math.max(0,(S.deadline-t)/1000);
+      /* 泄压判定：服务端用自己的时钟比三端按下时刻 */
+      if(S.sym==='vent'){
+        const ts=[S.pressTs.A,S.pressTs.B,S.pressTs.C].filter(Boolean);
+        const hold=[S.emg.A,S.emg.B,S.emg.C].filter(Boolean).length;
+        if(ts.length===3){
+          const diff=Math.max(...ts)-Math.min(...ts); S.vent.diff=Math.round(diff);
+          if(diff>VENT_TOL){ if(S.vent.state!=='desync'){ S.vent.state='desync'; ws('S→*',{type:'vent',state:'desync',diffMs:S.vent.diff}); } S.vent.prog=0; }
+          else{
+            S.vent.state='hold';
+            const held=Math.min(...ts.map(x=>t-x)); S.vent.prog=Math.min(1,held/VENT_MS);
+            if(held>=VENT_MS){ S.vents++; ws('S→*',{type:'vent',state:'ok',diffMs:S.vent.diff,heldMs:Math.round(held)});
+              S.pressure=14; S.emg={A:false,B:false,C:false}; S.pressTs={A:0,B:0,C:0}; S.ctrl.btnRed=false;
+              solve('三端误差 '+(S.vent.diff/1000).toFixed(2)+'s'); return; }
+          }
+        }else{ if(S.vent.state!=='idle'&&S.vent.state!=='desync') S.vent.state='idle'; S.vent.prog=0; }
+        S.vent.n = hold;
+      }
+      if(S.remaining<=0){
+        penalty('超时', WAVES[S.wave].title+' 第'+(S.step+1)+'步 超时');
+        S.deadline=t+S.stepDur*1000; S.remaining=S.stepDur; S.lockUntil=t+900;
+        if(S.sym==='vent'){ S.pressure=46; S.vent={state:'idle',diff:null,prog:0};
+          S.emg={A:false,B:false,C:false}; S.pressTs={A:0,B:0,C:0}; S.ctrl.btnRed=false; }
+      }
+      /* 压力：泄压步持续飙升 */
+      if(S.sym==='vent' && !S.hold){
+        S.pressure=Math.min(100,S.pressure+7.2*0.1);
+        if(S.pressure>=100){ penalty('爆管','压力到顶 · 未泄压'); S.pressure=46; S.deadline=t+S.stepDur*1000; S.remaining=S.stepDur;
+          S.emg={A:false,B:false,C:false}; S.pressTs={A:0,B:0,C:0}; S.ctrl.btnRed=false; S.vent={state:'idle',diff:null,prog:0}; }
+      }
+      if(S.remaining<4 && Math.floor(S.remaining)!==Math.floor(S.remaining+0.1)) Sfx.tick();
+    }
+  }
+  if(S.phase!=='playing'&&S.phase!=='over'){ S.pressure+=(S.pTarget-S.pressure)*0.08; S.flow+=(S.fTarget-S.flow)*0.08; }
+  else if(S.sym!=='vent'||S.hold){ S.pressure+=(S.pTarget-S.pressure)*0.10; S.flow+=(S.fTarget-S.flow)*0.10; }
+  S.flow=Math.max(4,Math.min(96,S.flow+(Math.random()-.5)*2.2));
+
+  const low = S.phase==='playing' && !S.hold && S.remaining < S.stepDur*0.35;
+  S.alarm = (S.flash==='bad' && t-S.flashAt<700) ? 'crit' : low ? 'crit' : (S.phase==='playing'&&!S.hold ? 'warn' : 'none');
+  if(S.flash && t-S.flashAt>650) S.flash='';
+  render();
+}
+
+/* =========================================================
+   渲染层：三端各自只读快照
+   ========================================================= */
+const $ = id => document.getElementById(id);
+const SYM = {
+  tri : '<svg viewBox="0 0 100 90"><path d="M50 10 L92 80 L8 80Z" fill="none" stroke="#f2ff3a" stroke-width="9" stroke-linejoin="round"/></svg>',
+  dia : '<svg viewBox="0 0 100 90"><path d="M50 8 L90 45 L50 82 L10 45Z" fill="none" stroke="#f2ff3a" stroke-width="9" stroke-linejoin="round"/></svg>',
+  dot : '<svg viewBox="0 0 100 90"><circle cx="50" cy="45" r="32" fill="#f2ff3a"/></svg>',
+  sq  : '<svg viewBox="0 0 100 90"><rect x="16" y="13" width="68" height="64" rx="5" fill="none" stroke="#f2ff3a" stroke-width="9" stroke-linejoin="round"/></svg>',
+  vent: '<svg viewBox="0 0 100 90"><path d="M50 6 L58 34 L86 26 L66 48 L90 66 L58 62 L52 86 L42 60 L12 66 L36 46 L16 26 L44 34Z" fill="#ff5a4f" stroke="#f2ff3a" stroke-width="5" stroke-linejoin="round"/></svg>'
+};
+const DOODLE = {
+  valve:'<svg viewBox="0 0 110 86"><g fill="none" stroke="#2a2018" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="55" cy="20" rx="27" ry="10"/><path d="M55 11v18M33 20h44"/><path d="M47 29v8h16v-8"/><path d="M30 37h50v16H30z"/><path d="M8 41h22M80 41h22"/><path d="M36 53v12h14V53M60 53v12h14V53"/></g></svg>',
+  slider:'<svg viewBox="0 0 110 86"><g fill="none" stroke="#2a2018" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="30" width="94" height="26" rx="8"/><path d="M18 43h74"/><rect x="62" y="22" width="22" height="42" rx="5" fill="#e0352b"/><path d="M46 16l10 10M38 20l8 8"/></g></svg>',
+  lever:'<svg viewBox="0 0 110 86"><g fill="none" stroke="#2a2018" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M26 54h58v18H26z"/><path d="M18 72h74"/><path d="M55 54L68 20"/><circle cx="70" cy="14" r="10" fill="#2a2018"/><circle cx="38" cy="63" r="3.4" fill="#3ec24a"/><circle cx="52" cy="63" r="3.4" fill="#f2c81e"/><circle cx="66" cy="63" r="3.4" fill="#e0352b"/><path d="M76 34l10-8M80 46l12-2"/></g></svg>',
+  cable:'<svg viewBox="0 0 110 86"><g fill="none" stroke="#2a2018" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="30" width="20" height="24" rx="4"/><rect x="86" y="30" width="20" height="24" rx="4"/><path d="M24 42C44 62 66 62 86 42" stroke="#e0352b" stroke-width="7"/><path d="M24 42C44 62 66 62 86 42" stroke-width="2" opacity=".0"/><path d="M62 16l12 10M74 12l8 12"/></g></svg>',
+  gauge:'<svg viewBox="0 0 110 86"><g fill="none" stroke="#2a2018" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 66A41 41 0 0 1 96 66"/><path d="M18 64A37 37 0 0 1 40 32" stroke="#3ec24a" stroke-width="7"/><path d="M40 32A37 37 0 0 1 70 32" stroke="#f2c81e" stroke-width="7"/><path d="M70 32A37 37 0 0 1 92 64" stroke="#e0352b" stroke-width="7"/><circle cx="55" cy="66" r="6" fill="#2a2018"/><path d="M55 66L76 38"/></g></svg>'
+};
+const PAGES = [
+  {rules:['tri','dia'], ico:{tri:'valve',dia:'slider'}, note:'✎ 阀往上推，杆往右拉，方向别反'},
+  {rules:['dot','sq'],  ico:{dot:'lever',sq:'cable'},  note:'✎ 红钮黄钮是禁区，除泄压外别碰'},
+  {rules:['vent','dia','dot'], ico:{vent:'gauge',dia:'slider',dot:'lever'}, note:'✎ 两指齐按，误差 2 秒内才算同步'}
+];
+let bookBuilt=false, lastSym=null, lastPage=-1;
+function buildBook(){
+  const b=$('book');
+  b.innerHTML = PAGES.map((p,i)=>`<div class="page" data-p="${i}" data-n="${p.rules.length}">
+      <div class="spread">
+      ${p.rules.map(k=>`<div class="rule" data-k="${k}">
+        <div class="ico">${DOODLE[p.ico[k]]}</div>
+        <div class="sym">${SYM[k]}</div>
+        <div class="txt"><span class="hl"></span>${RULES[k].text}</div>
+      </div>`).join('')}
+      </div>
+      <div class="note">${p.note}</div><div class="pg">第 ${i+1} / ${PAGES.length} 页</div>
+    </div>`).join('');
+  bookBuilt=true;
+}
+function renderC(){
+  if(!bookBuilt) buildBook();
+  if(S.page!==lastPage){
+    document.querySelectorAll('#book .page').forEach(el=>el.classList.toggle('hide', +el.dataset.p!==S.page));
+    lastPage=S.page; Sfx.flip();
+  }
+  const cur = S.phase==='playing' ? S.sym : null;
+  document.querySelectorAll('#book .rule').forEach(el=>el.classList.toggle('active', el.dataset.k===cur));
+  const t=now(), bo = t<S.blackoutUntil;
+  $('blackout').classList.toggle('on', bo);
+  if(bo){ $('boWho').textContent=S.blackoutBy||'B'; $('boSec').textContent=Math.ceil((S.blackoutUntil-t)/1000); }
+  const f=$('frameC'), emgOn = isVentStep() && !S.hold && S.phase==='playing' && !bo;
+  f.classList.toggle('emgOn', emgOn);
+  $('emgC').classList.toggle('down', S.emg.C);
+}
+function renderA(){
+  const crit = S.alarm==='crit';
+  $('nA1').style.transform=`rotate(${-80+S.pressure*1.6}deg)`;
+  $('nA2').style.transform=`rotate(${-80+S.flow*1.6}deg)`;
+  $('gA1').classList.toggle('crit', S.pressure>80 || crit);
+  $('gA2').classList.toggle('crit', crit);
+  $('lampR').classList.toggle('on', crit);
+  $('lampY').classList.toggle('on', S.alarm==='warn' || S.phase==='waveclear');
+  $('lampY').classList.toggle('steady', S.phase==='waveclear');
+  $('lvA_L').className='plate lever '+S.ctrl.leverL;
+  $('lvA_R').className='plate lever '+S.ctrl.leverR;
+  const f=$('frameA');
+  f.classList.toggle('crit', crit);
+  f.classList.toggle('win', S.flash==='win');
+  if(S.sym!==lastSym){
+    $('signSym').innerHTML = S.sym ? SYM[S.sym] : '';
+    $('signSym').classList.remove('pop'); void $('signSym').offsetWidth; $('signSym').classList.add('pop');
+    lastSym=S.sym;
+  }
+  $('signTitle').textContent = S.phase==='playing' ? WAVES[S.wave].title : S.phase==='waveclear' ? '本波解除' : S.phase==='ready' ? '准备' : S.phase==='over' ? '演练结束' : '待命';
+  $('signCd').textContent = S.phase==='playing' ? S.remaining.toFixed(1) : '--.-';
+  $('signCd').classList.toggle('low', S.phase==='playing' && S.remaining<4);
+  $('signBar').style.transform=`scaleX(${S.phase==='playing'?(S.remaining/S.stepDur):0})`;
+  $('signBar').classList.toggle('low', S.phase==='playing' && S.remaining<4);
+  let v='';
+  if(isVentStep()){
+    /* A 的牌子只报压力 —— 「还差几端 / 同步误差」交给顶部 HUD，三端统一 */
+    v = S.vent.state==='desync' ? '误差超限 · <b>松手重按</b>'
+      : '压力 <b>'+Math.round(S.pressure)+'%</b> · 别爆管';
+  }
+  $('signVent').innerHTML=v;
+  const emgOn = isVentStep() && !S.hold && S.phase==='playing';
+  f.classList.toggle('emgOn', emgOn);
+  $('emgA').classList.toggle('down', S.emg.A);
+  $('gtNum').textContent = Math.ceil(S.timeLeft);
+  $('gt').classList.toggle('low', S.timeLeft<20 && S.phase==='playing');
+}
+function renderB(){
+  const t=now();
+  $('nB1').style.transform=`rotate(${-80+S.pressure*1.6}deg)`;
+  $('nB2').style.transform=`rotate(${-80+S.flow*1.6}deg)`;
+  $('gB1').classList.toggle('crit', S.pressure>80);
+  const lock = t<S.lockUntil;
+  $('frameB').classList.toggle('locked', lock);
+  $('frameB').classList.toggle('crit', S.alarm==='crit');
+  $('frameB').classList.toggle('win', S.flash==='win');
+  $('frameB').classList.toggle('flip', t<S.flipUntil);
+  const flip = t<S.flipUntil, swap = t<S.swapUntil;
+  const L = flip ? 'down' : (swap ? S.ctrl.leverR : S.ctrl.leverL);
+  const R = flip ? 'up'   : (swap ? S.ctrl.leverL : S.ctrl.leverR);
+  $('lvB_L').className='plate lever hit '+L;
+  $('lvB_R').className='plate lever hit '+R;
+  $('btnRed').classList.toggle('down', S.emg.B);
+  $('btnRed').classList.toggle('lock', lock);
+  /* B 的紧急钮也归 emgOn 管：只有泄压步才解锁并闪红圈，平时按了是误触 */
+  $('frameB').classList.toggle('emgOn', isVentStep() && !S.hold && S.phase==='playing');
+  $('btnYel').classList.toggle('lock', lock);
+  $('btnYel').classList.toggle('fired', t<S.blackoutUntil);
+  $('sliderHandle').style.left = (14 + S.ctrl.slider*246)+'px';
+  $('cbRed').classList.toggle('out', !S.ctrl.cableRed);
+  $('cbBlue').classList.toggle('out', !S.ctrl.cableBlue);
+  $('cbYel').classList.toggle('out', !S.ctrl.cableYel);
+  const imp=$('imp');
+  if(t<S.imp.until){ imp.innerHTML='<span class="who">AI 捣乱鬼</span>'+S.imp.text; imp.classList.add('on'); }
+  else imp.classList.remove('on');
+}
+function veil(id, html){
+  const el=$(id); if(!html){ el.classList.remove('on'); return; }
+  if(el.dataset.h!==html){ el.innerHTML=html; el.dataset.h=html; } el.classList.add('on');
+}
+function renderVeils(){
+  if(S.phase==='idle'){
+    /* 方案A②：观战端在空闲房间要给「等房主」的明确提示。
+       原来只写「待命」——投屏的人不知道是还没开始、还是画面坏了。 */
+    if (Net.on && Net.watch){
+      const w = '<div class="who">观战模式</div><h2>等待房主</h2><p>房间已建立，<b>房主点「开始演练」</b>后这里实时同步三端画面。</p>';
+      veil('veilA',w); veil('veilB',w); veil('veilC',w);
+      return;
+    }
+    veil('veilA','<div class="who">A · 监控雷达员</div><h2>待命</h2><p>你只看仪表、警报灯和警报牌。<br>牌子上出现的<b>符号</b>，交给 C 查手册。</p>');
+    veil('veilB','<div class="who">B · 疯狂操作手</div><h2>待命</h2><p>你有 6 个控件，但<b>没人告诉你按哪个</b>。<br>听 C 的口令，盲按。</p>');
+    veil('veilC','<div class="who">C · 残缺手册员</div><h2>待命</h2><p>手册被撕过、涂过。<br>把 A 的符号翻译成 B 的动作。</p>');
+  }else if(S.phase==='ready'){
+    const n=Math.max(1,Math.ceil((S.hold-now())/1000));
+    veil('veilA',`<div class="who">A · 监控雷达员</div><h2>${n}</h2><p>第一波 · 符号识别</p>`);
+    veil('veilB',`<div class="who">B · 疯狂操作手</div><h2>${n}</h2><p>双手就位</p>`);
+    veil('veilC',`<div class="who">C · 残缺手册员</div><h2>${n}</h2><p>翻到第一页</p>`);
+  }else if(S.phase==='waveclear'){
+    const m=`<div class="who">第 ${S.wave+1} 波</div><h2>解除</h2><p>用时 ${(now()-S.t0)/1000>0?((S.t1||now())-S.t0)/1000|0:0}s · 失误 ${S.mistakes} · 误触 ${S.misTouch}</p>`;
+    veil('veilA',m); veil('veilB',m); veil('veilC',m);
+  }else if(S.phase==='over'){
+    /* 联机时称号必须以服务端下发的为准，绝不回退本地 awards()。
+       本地 awards() 内部是 Math.random() 洗模板池，三端各算各的 → 称号跨端不一致。
+       结算后进来/重连的人如果拿不到官方结果，就显示「暂无评价」，不编一个。 */
+    const aw = Net.on ? (S.netAwards || NO_AWARDS) : (S.netAwards || awards());
+    const r = aw.rating, sec = (aw.sec || 0).toFixed(1);
+    const timeout = S.netReason ? S.netReason==='timeout' : S.timeLeft<=0.01;
+    const rows=`<div class="rows"><span>总用时</span><b>${sec}s</b><span>超时 / 失误</span><b>${aw.mistakes}</b>
+      <span>误触拦截</span><b>${aw.misTouch}</b><span>泄压同步</span><b>${aw.vents} 次</b>
+      <span>C 屏断电</span><b>${aw.blackout} 次</b><span>AI 捣乱</span><b>${aw.imps} 次</b></div>`;
+    const head = (id,who) => `<div class="who">${id}</div><div class="medal">${aw[who].title}</div><div class="roast">「${aw[who].roast}」</div>`;
+    const tail = !r ? '<p style="color:#8b919b">本局结算数据已过期 · 暂无评价</p>'
+      : timeout ? '<p style="color:#ff8b82">90 秒到点 · 飞船没修好</p>' : `<p>评级 <b style="color:#f2c81e;font-size:18px">${r}</b> · 飞船修好了</p>`;
+    /* 「再来一局」只有房主能点（联机时）。两个按钮并排，不额外占高度 ——
+       结算页在 375×812 上刚好装满，再加一行底部就会被切。 */
+    const canAgain = !Net.on || Net.host;
+    const acts = '<div class="vrow"><button class="btn" id="btnReport">生成战报图</button>'
+      + (canAgain ? '<button class="btn ghost" id="btnAgain">再来一局</button>' : '') + '</div>';
+    veil('veilA', head('A · 监控雷达员','A')+rows+tail);
+    veil('veilB', head('B · 疯狂操作手','B')+rows+tail);
+    veil('veilC', head('C · 残缺手册员','C')+rows+tail+acts);
+    const br=$('btnReport'); if(br) br.onclick=makeReport;
+    const ag=$('btnAgain');
+    if(ag) ag.onclick = () => {
+      /* 联机：回服务端重置，房间回到大厅（房主可以再拉人、或者直接单人试玩）
+         本地：直接重置回待命 */
+      if (Net.on) netSend({ type:'reset' }); else { resetState(); render(); }
+    };
+  }else{ veil('veilA',''); veil('veilB',''); veil('veilC',''); }
+}
+function render(){ renderA(); renderB(); renderC(); renderVeils(); renderVentHud(); }
+
+/* ---------- 泄压同步 HUD ----------
+   「还差几端」是这一波唯一能靠喊解决的信息，必须三端都看得见、而且一眼看懂。
+   who 来自服务端（联机）或本地 S.emg（同屏）。 */
+function ventWho(){
+  const v = S.vent || {};
+  if (v.who) return v.who;
+  return { A:!!S.emg.A, B:!!S.emg.B, C:!!S.emg.C };
+}
+/* 当前是不是泄压步。
+   联机时 B/C 收不到 sym（信息隔离），必须靠服务端单独发的 ventStep 标志；
+   本地同屏三端都看得到 sym，直接读。 */
+function isVentStep(){ return Net.on ? !!S.ventStep : S.sym === 'vent'; }
+/* 泄压进度的显示值。必须放在 S.vent 外面 —— 联机时 applySnap 每 100ms 重建一次 S.vent，
+   缓动值挂在它上面会被冲掉，等于平滑没做。 */
+let ventProgShown = 0;
+function renderVentHud(){
+  const on = isVentStep() && S.phase === 'playing' && !S.hold;
+  const v = S.vent || { state:'idle', prog:0, n:0 };
+  const who = ventWho();
+  const n = v.n !== undefined && v.n !== null ? v.n : ['A','B','C'].filter(k => who[k]).length;
+  const st = on ? v.state : 'idle';
+  const prog = st === 'hold' ? ventProgShown : 0;
+  let msg = '';
+  if (st === 'desync') msg = '误差 <b>' + ((v.diff||0)/1000).toFixed(2) + 's</b> 超限 · 松手重按';
+  else if (st === 'hold') msg = '同步 <b>' + ((v.diff||0)/1000).toFixed(2) + 's</b> · 泄压 ' + Math.round(prog*100) + '%';
+  else msg = '还差 <b>' + Math.max(0, 3-n) + '</b> 端按下';
+  ['A','B','C'].forEach(k => {
+    const el = $('vhud'+k); if (!el) return;
+    el.classList.toggle('on', on);
+    if (!on) return;
+    el.classList.toggle('desync', st === 'desync');
+    el.querySelectorAll('.dots i').forEach(d => {
+      d.classList.toggle('on', !!who[d.dataset.k]);
+      d.classList.toggle('me', !Net.watch && d.dataset.k === (Net.on ? Net.role : k));
+    });
+    const m = $('vhudMsg'+k); if (m && m.dataset.h !== msg){ m.innerHTML = msg; m.dataset.h = msg; }
+    const b = $('vhudBar'+k); if (b) b.style.transform = 'scaleX(' + prog + ')';
+  });
+  /* 边框同步反馈：hold 绿框呼吸，desync 红框闪 */
+  const sync = on && st === 'hold', desync = on && st === 'desync';
+  ['frameA','frameB','frameC'].forEach(id => {
+    const f = $(id); if (!f) return;
+    f.classList.toggle('sync', sync);
+    f.classList.toggle('desync', desync);
+  });
+}
+
+/* ---------- 手感层 ---------- */
+/* 震动按事件分级：不同事件的手感必须不一样。
+   玩家在 90 秒里靠身体反馈分辨「按错了 / 被整了 / 成了」，全都一个样就等于没有反馈。 */
+const VIB = {
+  tap:      [10],            /* 普通控件：轻点一下 */
+  lock:     [22],            /* 锁定中乱按：短促的拒绝感 */
+  emgDown:  [14],            /* 按下紧急钮 */
+  ok:       [18],            /* 一步做对 */
+  penalty:  [60,40,60],      /* 失误 / 超时 */
+  blackout: [90,50,90],      /* 耗电开关 */
+  imp:      [30,30,30,30],   /* 捣乱鬼出场 */
+  desync:   [45,35,45],      /* 泄压误差超标 */
+  ventOk:   [40,40,40],      /* 泄压成功 */
+  win:      [25,60,25,60],   /* 通关 */
+  boom:     [220]            /* 90 秒到点爆炸 */
+};
+/* 屏幕震动强度：0 不震 / 1 普通 / 2 重震（iOS 和微信没有 vibrate，靠这个兜底） */
+const SHAKE = { penalty:1, blackout:1, imp:1, desync:1, boom:2 };
+function shakeAll(lv){
+  ['frameA','frameB','frameC'].forEach(id=>{
+    const f = $(id); if (!f) return;
+    f.classList.remove('shake','shake2'); void f.offsetWidth;
+    f.classList.add(lv === 2 ? 'shake2' : 'shake');
+  });
+}
+let vibWarned=false;
+function haptic(ev){
+  const p = VIB[ev] || VIB.tap;
+  let vib = false;
+  if (navigator.vibrate){ try{ navigator.vibrate(p); vib = true; }catch(e){} }
+  if (!vib && !vibWarned){ vibWarned = true; toast('当前环境不支持触感（iOS / 微信）→ 已降级为屏幕震动'); }
+  const lv = SHAKE[ev] || 0;
+  if (lv) shakeAll(lv);
+}
+const Sfx=(()=>{
+  let ac=null, master=null, muted=false;
+  /* 解锁必须发生在用户手势里。pointerdown 在 iOS Safari 上不算手势，
+     所以 touchend / click 也要挂；后台回来 iOS 会把 context 挂起，得再 resume 一次。 */
+  function unlock(){
+    if (muted) return;
+    if (ac){ if (ac.state === 'suspended') ac.resume().catch(()=>{}); return; }
+    try{
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return;
+      ac = new C(); master = ac.createGain(); master.gain.value = .16; master.connect(ac.destination);
+      if (ac.state === 'suspended') ac.resume().catch(()=>{});
+    }catch(e){ ac = null; }
+  }
+  function tone(f,d,type,vol,slideTo){
+    if (!ac || muted) return;
+    if (ac.state === 'suspended'){ ac.resume().catch(()=>{}); }
+    const o=ac.createOscillator(), g=ac.createGain();
+    o.type=type||'sine'; o.frequency.setValueAtTime(f,ac.currentTime);
+    if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo,ac.currentTime+d);
+    g.gain.setValueAtTime(vol||1,ac.currentTime); g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);
+    o.connect(g); g.connect(master); o.start(); o.stop(ac.currentTime+d);
+  }
+  return { unlock,
+    setMuted(on){ muted = !!on; if (master) master.gain.value = muted ? 0 : .16; if (!muted) unlock(); },
+    isMuted(){ return muted; },
+    ok(){ tone(660,.09,'triangle',1); setTimeout(()=>tone(990,.14,'triangle',1),80); },
+    bad(){ tone(190,.26,'sawtooth',1,90); },
+    tick(){ tone(1250,.04,'square',.5); },
+    flip(){ tone(320,.07,'sine',.6,520); },
+    zap(){ tone(1400,.05,'sawtooth',1,120); setTimeout(()=>tone(90,.32,'square',.9,40),50); },
+    imp(){ tone(880,.08,'square',.7); setTimeout(()=>tone(660,.08,'square',.7),90); setTimeout(()=>tone(440,.16,'square',.7),180); } };
+})();
+['pointerdown','touchend','click','keydown'].forEach(t => window.addEventListener(t, Sfx.unlock, { capture:true, passive:true }));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Sfx.unlock(); });
+/* 路演现场太吵 / 不想出声：?mute=1 直接静音，联机顶栏也有开关 */
+if (new URLSearchParams(location.search).has('mute')) Sfx.setMuted(true);
+(function(){
+  const b = $('nbMute'); if (!b) return;
+  const sync = () => { b.textContent = Sfx.isMuted() ? '声音 关' : '声音 开'; b.classList.toggle('off', Sfx.isMuted()); };
+  b.onclick = () => { Sfx.setMuted(!Sfx.isMuted()); sync(); };
+  sync();
+})();
+let toastTimer=0;
+function toast(m){ const t=$('toast'); t.textContent=m; t.classList.add('on'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('on'),2600); }
+
+/* ---------- 输入绑定：A / B / C 各自上报（多指 + 键盘） ---------- */
+function bindHold(el, name){
+  el.addEventListener('pointerdown', e=>{ e.preventDefault(); try{ el.setPointerCapture(e.pointerId);}catch(_){} op(name,'press'); });
+  const up = ()=>{ if(name==='btnRed' ? S.emg.B : name==='emgA' ? S.emg.A : S.emg.C) op(name,'release'); };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+}
+bindHold($('btnRed'),'btnRed'); bindHold($('btnYel'),'btnYel');
+bindHold($('emgA'),'emgA');    bindHold($('emgC'),'emgC');
+$('lvB_L').addEventListener('pointerdown',e=>{e.preventDefault(); op('leverL','set', S.ctrl.leverL==='up'?'down':'up');});
+$('lvB_R').addEventListener('pointerdown',e=>{e.preventDefault(); op('leverR','set', S.ctrl.leverR==='up'?'down':'up');});
+document.querySelectorAll('.cable').forEach(el=>el.addEventListener('pointerdown',e=>{e.preventDefault(); op(el.dataset.c,'toggle');}));
+(function(){
+  const sl=$('slider'); let drag=false;
+  const set=e=>{ const r=sl.getBoundingClientRect(); const pad=r.width*0.055;
+    let v=(e.clientX-r.left-pad)/(r.width-pad*2); v=Math.max(0,Math.min(1,v)); op('slider','set',+v.toFixed(3)); };
+  sl.addEventListener('pointerdown',e=>{e.preventDefault(); drag=true; try{sl.setPointerCapture(e.pointerId);}catch(_){} set(e);});
+  sl.addEventListener('pointermove',e=>{ if(drag) set(e); });
+  const end=()=>{ if(!drag) return; drag=false; op('slider','commit',S.ctrl.slider); };
+  sl.addEventListener('pointerup',end); sl.addEventListener('pointercancel',end);
+})();
+const KEYS={KeyQ:['btnRed'],KeyP:['btnYel'],Digit9:['emgA'],Digit0:['emgC'],
+  KeyA:['leverL'],KeyD:['leverR'],KeyZ:['slider'],Digit1:['cableRed'],Digit2:['cableBlue'],Digit3:['cableYel']};
+const HOLD={btnRed:1,btnYel:1,emgA:1,emgC:1};
+const down=new Set();
+window.addEventListener('keydown',e=>{
+  if(e.repeat) return;
+  if(e.code==='Space'){ e.preventDefault(); if(S.phase==='idle'||S.phase==='over') startGame(); return; }
+  if(e.code==='KeyI'){ e.preventDefault(); summonImp(true); return; }
+  const k=KEYS[e.code]; if(!k||down.has(e.code)) return; down.add(e.code); e.preventDefault();
+  const c=k[0];
+  if(HOLD[c]) op(c,'press');
+  else if(c==='leverL'||c==='leverR') op(c,'set', S.ctrl[c]==='up'?'down':'up');
+  else if(c==='slider') op('slider','commit', S.ctrl.slider>=0.82?0:1);
+  else op(c,'toggle');
+});
+window.addEventListener('keyup',e=>{ if(!down.has(e.code)) return; down.delete(e.code);
+  const k=KEYS[e.code]; if(k&&HOLD[k[0]]) op(k[0],'release'); });
+
+$('btnStart').onclick=()=>{ Sfx.unlock(); startGame(); };
+$('btnReset').onclick=()=>{ resetState(); render(); };
+$('btnImp').onclick=()=>{ Sfx.unlock(); if(S.phase!=='playing'){ toast('先开始演练，捣乱鬼才肯出场'); return; } summonImp(true); };
+
+/* ---------- 房间号与顶栏二维码 ---------- */
+/* 顶栏这张必须是真码：早期版本这里画的是 21×21 随机像素「占位二维码」，
+   手机根本扫不出来（jsQR 实测解不出），双击 index.html 时玩家只看得见它，
+   等于把唯一的入口堵死了。现在统一向服务端要真码。 */
+let roomNo='K7F2';
+function makeRoom(){
+  const cs='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s='';
+  for(let i=0;i<4;i++) s+=cs[Math.floor(Math.random()*cs.length)];
+  roomNo=s; $('roomNo').textContent=s;
+  paintTopQR();          /* 必须调：本地演示模式下靠它把空白码位隐藏掉 */
+}
+
+/* ---------- 战报分享图（Canvas） ---------- */
+function makeReport(){
+  /* 联机时称号以服务端下发的为准，绝不回退本地随机 awards()；
+     本地同屏才自己算。拿不到官方结果就用占位，图上会显示「暂无评价」。 */
+  const aw = Net.on ? (S.netAwards || NO_AWARDS) : (S.netAwards || awards());
+  /* 房间号：联机模式 roomNo 这个本地变量根本没更新过，一直显示 K7F2 */
+  const rn = Net.on ? (Net.room || '----') : roomNo;
+  /* 画布按真机屏宽重算：版式固定 720 宽，超采样到设备物理像素，
+     高分屏上字才不会糊。倍数夹在 1~2 之间，避免低端机画 4K 画布直接卡死。 */
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const scale = Math.max(1, Math.min(2, Math.round((screen.width * dpr) / 720)));
+  const W=720,H=1420,c=document.createElement('canvas'); c.width=W*scale; c.height=H*scale;
+  const g=c.getContext('2d'); g.scale(scale, scale);
+  g.fillStyle='#4d5159'; g.fillRect(0,0,W,H);
+  g.fillStyle='#17181b'; g.fillRect(0,0,W,150);
+  g.save(); g.beginPath(); g.rect(0,150,W,34); g.clip();
+  for(let i=-2;i<30;i++){ g.fillStyle=i%2?'#17181b':'#f2c81e'; g.beginPath(); g.moveTo(i*52,150); g.lineTo(i*52+52,150); g.lineTo(i*52+86,184); g.lineTo(i*52+34,184); g.fill(); } g.restore();
+  g.fillStyle='#f2c81e'; g.font='700 58px "Microsoft YaHei",sans-serif'; g.textAlign='center'; g.fillText('错位视野',W/2,72);
+  g.fillStyle='#aeb4be'; g.font='26px "Microsoft YaHei",sans-serif'; g.fillText('塑料友谊战报 · 房间 '+rn,W/2,120);
+  /* 三人称号卡 */
+  const card=(x,who,label)=>{
+    g.fillStyle='#23252a'; roundRect(g,x,216,212,196,24); g.fill(); g.lineWidth=5; g.strokeStyle='#0c0c0e'; g.stroke();
+    g.fillStyle='#8b919b'; g.font='22px "Microsoft YaHei",sans-serif'; g.textAlign='center'; g.fillText(label,x+106,254);
+    g.fillStyle='#f2c81e'; g.font='700 30px "Microsoft YaHei",sans-serif';
+    wrapText(g,aw[who].title,x+106,304,186,36);
+    g.fillStyle='#ff8b82'; g.font='18px "Microsoft YaHei",sans-serif'; wrapText(g,'「'+aw[who].roast+'」',x+106,362,186,24); };
+  card(28,'A','A · 监控雷达员'); card(254,'B','B · 疯狂操作手'); card(480,'C','C · 残缺手册员');
+  /* 评级 + 数据 */
+  g.fillStyle='#23252a'; roundRect(g,28,436,664,150,28); g.fill(); g.lineWidth=5; g.strokeStyle='#0c0c0e'; g.stroke();
+  g.textAlign='left'; g.fillStyle='#aeb4be'; g.font='26px "Microsoft YaHei",sans-serif'; g.fillText('评级',60,480);
+  g.fillStyle='#f2c81e'; g.font='700 110px "Arial Narrow",sans-serif'; g.fillText(aw.rating,60,590);
+  g.textAlign='right'; g.fillStyle='#f4f5f7'; g.font='700 34px "Microsoft YaHei",sans-serif'; g.fillText(aw.sec.toFixed(1)+' 秒',660,490);
+  g.fillStyle='#8b919b'; g.font='22px "Microsoft YaHei",sans-serif'; g.fillText('飞船'+(aw.sec>=TOTAL_SEC?'没修好':'修好了'),660,530);
+  g.fillText('断电 '+aw.blackout+' 次 · 捣乱 '+aw.imps+' 次',660,566);
+  const rows=[['超时 / 失误',aw.mistakes+' 次'],['误触拦截',aw.misTouch+' 次'],['泄压同步',aw.vents+' 次'],['完成波次',(aw.waves||Math.min(3,S.wave+1))+' / 3']];
+  g.textAlign='left'; rows.forEach((r,i)=>{ const y=626+i*62, x=28+(i%2)*334;
+    g.fillStyle='#23252a'; roundRect(g,x,y,320,52,18); g.fill();
+    g.fillStyle='#aeb4be'; g.font='24px "Microsoft YaHei",sans-serif'; g.fillText(r[0],x+22,y+34);
+    g.fillStyle='#f4f5f7'; g.textAlign='right'; g.font='700 26px "Microsoft YaHei",sans-serif'; g.fillText(r[1],x+298,y+34); g.textAlign='left'; });
+  g.fillStyle='#f2c81e'; g.font='700 28px "Microsoft YaHei",sans-serif'; g.fillText('操作日志',28,916);
+  const L=S.log.slice(-9);
+  L.forEach((e,i)=>{ const y=956+i*34; g.fillStyle=e.type==='ok'?'#4be36a':'#ff8b82'; g.font='21px "Microsoft YaHei",sans-serif';
+    g.fillText((e.type==='ok'?'✓ ':'✗ ')+e.t.toFixed(1)+'s  '+e.note,28,y); });
+  g.fillStyle='#17181b'; g.fillRect(0,H-72,W,72);
+  g.fillStyle='#aeb4be'; g.textAlign='center'; g.font='22px "Microsoft YaHei",sans-serif'; g.fillText('A 只看符号 · C 只查规则 · B 只管按 · 谁都不能看别人的屏',W/2,H-30);
+  /* 长按保存：微信里对 data: URL 的图片长按经常不弹「保存图片」，
+     换成 Blob URL 兼容性更好；toBlob 不支持时再退回 data URL。 */
+  const show = (url) => {
+    $('sheetImg').src = url; $('sheet').classList.add('on');
+    $('btnSave').onclick = () => {
+      const a = document.createElement('a'); a.href = url;
+      a.download = '错位视野-战报-' + rn + '.png'; a.click();
+    };
+  };
+  const dataUrl = c.toDataURL('image/png');
+  if (c.toBlob){
+    c.toBlob(b => { if (b) show(URL.createObjectURL(b)); else show(dataUrl); }, 'image/png');
+  } else show(dataUrl);
+}
+function wrapText(g,text,cx,y,maxW,lh){
+  let line='', yy=y;
+  for(const ch of text){ const w=g.measureText(line+ch).width; if(w>maxW && line){ g.fillText(line,cx,yy); line=ch; yy+=lh; } else line+=ch; }
+  if(line) g.fillText(line,cx,yy);
+}
+function roundRect(g,x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+$('btnClose').onclick=()=>$('sheet').classList.remove('on');
+
+/* =========================================================
+   S1 联机客户端：扫码进房 / 角色分配 / 断线重连
+   连接上服务端后，本地模拟后端停用，全部状态来自 snap
+   ========================================================= */
+const Net = {
+  on:false, ws:null, role:null, token:null, room:null, host:false,
+  members:[], online:0, retry:0, timer:null, pingTimer:null, connected:false,
+  lastSnap:null, lastPong:0, dead:false,
+  fails:0, everConnected:false, bots:0, humans:0,
+  watch:false,                       /* 观战者：不占席，三屏全开 */
+  allowImp:true,                     /* 方案A③：房主的捣乱鬼自动触发开关（服务端权威，这里只镜像） */
+  firstFailAt:0, autoTimer:null, autoLeft:0   /* S7：自动降级倒计时 */
+};
+const TOKEN_KEY = 'cws_token', ROOM_KEY = 'cws_room';
+
+function qs(){ return new URLSearchParams(location.search); }
+function netMode(){
+  const q = qs();
+  if (q.has('local')) return false;
+  if (q.has('net') || q.has('room')) return true;
+  /* 通过 Node 服务（http/https 且有 host）访问 → 默认联机；file:// 打开 → 本地同屏 */
+  return location.protocol.startsWith('http') && !!location.host;
+}
+function wsURL(){
+  const q = qs();
+  if (q.get('ws')) return q.get('ws');
+  return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+}
+function saveSess(){ try{ sessionStorage.setItem(TOKEN_KEY, Net.token||''); sessionStorage.setItem(ROOM_KEY, Net.room||''); }catch(e){} }
+function loadSess(){ try{ return { token:sessionStorage.getItem(TOKEN_KEY)||'', room:sessionStorage.getItem(ROOM_KEY)||'' }; }catch(e){ return {token:'',room:''}; } }
+
+function netEnter(){
+  const q = qs();
+  const saved = loadSess();
+  Net.on = true;
+  document.body.classList.add('net');
+  const code = (q.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,4);
+  /* 观战：?room=XXXX&watch=1。必须带房间号，没带就退回落地页。 */
+  if (q.has('watch')){
+    if (!code){ showHome(); return; }
+    Net.watch = true;
+    document.body.classList.add('watch');
+    enterRoom(code);
+    return;
+  }
+  /* 没带 room 参数 = 路人第一次来 → 先给落地页，不要直接甩进房间 */
+  if (!code && !q.has('net')){ showHome(); return; }
+  enterRoom(code);
+}
+function showHome(){
+  $('home').classList.add('on');
+  $('lobby').classList.remove('on');
+  const h = $('homeCode');
+  h.oninput = () => { h.value = h.value.toUpperCase().replace(/[^A-Z0-9]/g,''); };
+  h.onkeydown = e => { if (e.key === 'Enter') $('homeJoin').click(); };
+}
+function enterRoom(wantRoom){
+  const q = qs(), saved = loadSess();
+  Net.room = wantRoom || '';
+  /* token 来源：URL 的 tk（链接式重连） > sessionStorage（同标签页刷新） */
+  Net.token = q.get('tk') || ((wantRoom && wantRoom === saved.room) ? saved.token : '');
+  Net.role = null;                      /* 角色由玩家自己选，服务端不再自动分配 */
+  if (!Net.room){
+    const cs='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s='';
+    for(let i=0;i<4;i++) s+=cs[Math.floor(Math.random()*cs.length)];
+    Net.room = s;
+    history.replaceState(null,'','?room='+s+(q.get('ws')?'&ws='+encodeURIComponent(q.get('ws')):''));
+  }
+  $('home').classList.remove('on');
+  hidePick();
+  $('lobby').classList.add('on');
+  $('lobbyCode').textContent = Net.room;
+  drawLobbyQR();
+  netConnect();
+}
+$('homeCreate').onclick = () => { Sfx.unlock(); enterRoom(''); };
+$('homeJoin').onclick = () => {
+  const v = ($('homeCode').value || '').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if (v.length !== 4){ toast('房间号是 4 位字母数字'); return; }
+  Sfx.unlock();
+  history.replaceState(null,'','?room='+v);
+  enterRoom(v);
+};
+function netQuit(){
+  Net.dead = true; clearTimeout(Net.timer); clearInterval(Net.pingTimer);
+  if (Net.ws){ try{ Net.ws.close(); }catch(e){} }
+  try{ sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(ROOM_KEY); }catch(e){}
+  /* 退出房间回到落地页，而不是刷新整页 */
+  Net.on = false; Net.role = null; Net.room = null; Net.token = null;
+  Net.lastSnap = null; Net.members = null; Net.online = 0;
+  Net.fails = 0; Net.everConnected = false; Net.bots = 0; Net.watch = false;
+  Net.firstFailAt = 0; stopAutoLocal();
+  hideFail();
+  document.body.classList.remove('net','watch');
+  $('lobby').classList.remove('on');
+  hidePick();
+  history.replaceState(null,'',location.pathname);
+  showHome();
+}
+
+function netConnect(){
+  if (Net.dead) return;
+  clearTimeout(Net.timer);
+  setNetStatus('wait','连接中');
+  let ws;
+  try { ws = new WebSocket(wsURL()); } catch(e){ onNetFail(); return; }
+  Net.ws = ws;
+  ws.onopen = () => {
+    Net.connected = true; Net.retry = 0; Net.fails = 0; Net.everConnected = true; Net.lastPong = Date.now();
+    Net.firstFailAt = 0; stopAutoLocal();
+    hideFail();
+    ws.send(JSON.stringify({ type:'hello', room:Net.room, token:Net.token, role:Net.role, watch:Net.watch }));
+    clearInterval(Net.pingTimer);
+    Net.pingTimer = setInterval(() => {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type:'ping', t:Date.now() }));
+      if (Date.now() - Net.lastPong > 12000) { try{ ws.close(); }catch(e){} }
+    }, 4000);
+  };
+  ws.onmessage = ev => {
+    let m; try{ m = JSON.parse(ev.data); }catch(e){ return; }
+    Net.lastPong = Date.now();
+    netOnMessage(m);
+  };
+  ws.onclose = () => {
+    Net.connected = false; clearInterval(Net.pingTimer);
+    if (Net.dead) return;
+    setNetStatus('off','断线 · 重连中');
+    onNetFail();
+  };
+  ws.onerror = () => {};
+}
+/* 兜底：连续连不上不能白屏。
+   从没连上过 → 3 次就弹面板；连上过又断 → 容忍到 6 次（可能是切后台/短暂抖动）。
+   设备明确离线（navigator.onLine=false）→ 1 次就弹，别让现场干等。 */
+function onNetFail(){
+  Net.fails = (Net.fails || 0) + 1;
+  if (!Net.firstFailAt) Net.firstFailAt = Date.now();
+  const offline = navigator.onLine === false;
+  const limit = offline ? 1 : (Net.everConnected ? 6 : 3);
+  if (Net.fails >= limit) showFail(Net.everConnected, offline);
+  scheduleRetry();
+}
+function showFail(hadConn, offline){
+  $('failMsg').innerHTML = offline
+    ? '这台设备<b>现在没有网络</b>。<br>连上 Wi-Fi / 打开流量后会自动重连。'
+    : hadConn
+    ? '刚才连上了，现在又断了。<br>可能是<b>切了后台</b>或者 <b>Wi-Fi 抖了</b>。它还在后台重试，连上会自动恢复。'
+    : '已经重试了好几次都没连上。<br>可能是<b>手机和电脑不在同一个 Wi-Fi</b>，或者服务没启动。';
+  $('fail').classList.add('on');
+  /* 只有「从没连上过」才自动降级：连上过又断，多半是抖动，
+     把正在玩的人踢进本地同屏版比让他等更糟。观战视角也不降级（投屏要看全貌）。 */
+  if (!hadConn && !Net.watch) startAutoLocal();
+}
+function hideFail(){ $('fail').classList.remove('on'); }
+
+/* ---------- S7 弱网自动降级 ----------
+   路演现场最怕「服务没起来 / 手机连错 Wi-Fi」——页面一直转圈，演示就黄了。
+   规则：面板弹出后倒计时 AUTO_LOCAL_SEC 秒，没连上就自动切到本地同屏版。
+   点「再试一次」= 取消倒计时并重连；?noauto=1 可以彻底关掉自动降级。 */
+const AUTO_LOCAL_SEC = 15;
+function startAutoLocal(){
+  if (Net.autoTimer || Net.watch || qs().has('noauto')) return;
+  Net.autoLeft = AUTO_LOCAL_SEC;
+  const el = $('failAuto');
+  const paint = () => { if (el) el.innerHTML = '现场演示保护：<b>' + Net.autoLeft + '</b> 秒后自动切到本地同屏版 · 点「再试一次」取消'; };
+  paint();
+  Net.autoTimer = setInterval(() => {
+    Net.autoLeft--;
+    if (Net.autoLeft <= 0){ goLocal(); return; }
+    paint();
+  }, 1000);
+}
+function stopAutoLocal(){
+  if (Net.autoTimer){ clearInterval(Net.autoTimer); Net.autoTimer = null; }
+  Net.autoLeft = 0;
+  const el = $('failAuto'); if (el) el.innerHTML = '';
+}
+function goLocal(){ stopAutoLocal(); location.href = location.pathname + '?local=1'; }
+
+/* 离线 / 恢复联网：系统事件比 WebSocket 超时快得多，直接驱动面板 */
+window.addEventListener('offline', () => { if (Net.on && !Net.dead) showFail(Net.everConnected, true); });
+window.addEventListener('online', () => {
+  if (!Net.on || Net.dead) return;
+  Net.fails = 0; stopAutoLocal(); hideFail(); netConnect();
+});
+
+$('failRetry').onclick = () => { Net.fails = 0; Net.firstFailAt = 0; stopAutoLocal(); hideFail(); netConnect(); };
+$('failLocal').onclick = goLocal;
+function scheduleRetry(){
+  Net.retry = Math.min(Net.retry+1, 6);
+  const wait = Math.min(800 * Math.pow(1.6, Net.retry-1), 6000);
+  Net.timer = setTimeout(netConnect, wait);
+}
+function setNetStatus(kind, text){
+  const d = $('nbDot'); d.className = 'dot' + (kind==='off'?' off':kind==='wait'?' wait':'');
+  $('nbSt').textContent = text;
+}
+function netSend(obj){
+  if (Net.ws && Net.ws.readyState === 1) Net.ws.send(JSON.stringify(obj));
+  else toast('网络断开，正在重连');
+}
+
+function netOnMessage(m){
+  switch(m.type){
+    case 'welcome':
+      if (m.watch){
+        /* 观战者：没有角色、不进选角页、不进大厅，直接看三屏 */
+        Net.watch = true; Net.role = null; Net.token = ''; Net.host = false;
+        Net.members = m.members; Net.seated = false;
+        document.body.classList.add('watch');
+        $('home').classList.remove('on'); hidePick(); $('lobby').classList.remove('on');
+        $('nbRoom').textContent = m.room; $('nbRole').textContent = '观战';
+        setNetStatus('on', '观战中');
+        renderSeats(); fit();
+        /* 空闲房间没有 tick，服务端会在 welcome 后单独推一份快照。
+           但那份快照到之前、以及万一服务端没推，这里必须自己先 render() 一次 ——
+           否则观战端是「裸面板」：lastSnap=null、三个遮罩全 false、屏幕上什么都没有。 */
+        if (m.result){ Net.result = m.result; S.netAwards = m.result.awards; S.netReason = m.result.reason; }
+        if (Net.lastSnap) applySnap(Net.lastSnap); else { render(); }
+        break;
+      }
+      Net.role = m.role || null; Net.token = m.token; Net.host = m.host;
+      Net.members = m.members; Net.seated = !!m.seated;
+      Net.online = m.members.seats.filter(x => x.online).length + m.members.waiting;
+      Net.bots = m.members.seats.filter(x => x.bot).length;
+      /* 方案A③：房主开关。服务端只在 room 广播里带 allowImp，welcome 不带，
+         首次进来先按默认「开」处理，收到 room 广播再对齐。 */
+      if (m.allowImp !== undefined) Net.allowImp = !!m.allowImp;
+      /* 方案A①：结算后进入/重连的人拿官方结果，不再本地随机算称号 */
+      if (m.result){ Net.result = m.result; S.netAwards = m.result.awards; S.netReason = m.result.reason; }
+      saveSess();
+      $('nbRoom').textContent = m.room; $('nbRole').textContent = m.role || '未选';
+      setNetStatus('on', m.reconnect ? '已重连' : '在线');
+      document.querySelectorAll('.col').forEach(c => c.classList.toggle('mine', c.dataset.role === m.role));
+      /* 还没选角 → 先出选角页；已选过 → 直接进大厅 */
+      if (!m.role){ showPick(); }
+      else { hidePick(); $('lobby').classList.add('on'); }
+      renderSeats(); renderPick();
+      syncImpUI();
+      /* 结算后重连：本地快照已经是 over，但缺官方称号 → 用补发的 result 重画一次 */
+      if (m.result && S.phase === 'over') render();
+      if (m.reconnect && m.role) toast('已重连 · 角色 ' + m.role + ' · 进度已恢复');
+      break;
+    case 'picked':
+      if (m.ok && m.role){
+        Net.role = m.role; Net.seated = true; saveSess();
+        $('nbRole').textContent = m.role;
+        document.querySelectorAll('.col').forEach(c => c.classList.toggle('mine', c.dataset.role === m.role));
+        hidePick(); $('lobby').classList.add('on');
+        renderSeats(); renderPick(); fit();
+        toast('你是 ' + m.role + ' · ' + ROLE_NAME[m.role]);
+      }
+      break;
+    case 'room':
+      Net.members = m.members; Net.host = (m.host === Net.token);
+      Net.online = m.online; Net.seatedCount = m.seated;
+      Net.bots = m.bots || 0; Net.humans = m.humans || 0;
+      /* 方案A③：房主的捣乱鬼自动触发开关（服务端是权威，前端只镜像） */
+      if (m.allowImp !== undefined){ Net.allowImp = !!m.allowImp; syncImpUI(); }
+      renderSeats(); renderPick();
+      break;
+    case 'snap':
+      Net.lastSnap = m;
+      applySnap(m);
+      break;
+    case 'event': netOnEvent(m); break;
+    case 'result': netOnResult(m); break;
+    case 'full':
+      $('home').classList.remove('on'); hidePick(); $('lobby').classList.add('on');
+      $('lobbySub').innerHTML = '<b style="color:#ff8b82">房间 ' + (m.room||'') + ' 已满</b><br>换个房间号，或者自己开一个新房间。';
+      $('lobbyStart').style.display='none'; $('lobbySolo').style.display='none';
+      Net.dead = true;
+      break;
+    case 'deny':
+      toast(m.message || '操作被拒绝');
+      break;
+    case 'pong': break;
+  }
+}
+
+/* ---------- 选角页 ---------- */
+const ROLE_NAME = { A:'监控雷达员', B:'疯狂操作手', C:'残缺手册员' };
+const ROLE_DESC = {
+  A:'你看得见仪表和符号，但<b>什么都按不了</b>。你的工作是看清、喊准。',
+  B:'你能碰所有控件，但<b>不知道该按哪个</b>。听队友指挥，别乱按。',
+  C:'你手里有规则手册，但<b>看不到现场</b>。把符号翻译成操作喊出来。'
+};
+const ROLE_TAG = { A:'看 · 喊', B:'听 · 按', C:'查 · 译' };
+function showPick(){
+  $('lobby').classList.remove('on');
+  $('pick').classList.add('on');
+  document.body.classList.add('picking');
+}
+function hidePick(){
+  $('pick').classList.remove('on');
+  document.body.classList.remove('picking');
+}
+function renderPick(){
+  const box = $('pickCards');
+  if (!box || !Net.members || !Net.members.seats) return;
+  box.innerHTML = Net.members.seats.map(x => {
+    const mine = x.role === Net.role;
+    /* 机器人席位允许接管：服务端对 bot 席位放行 pick，真人中途进来能顶上去 */
+    const free = !x.taken || x.bot;
+    const cls = mine ? 'mine' : free ? 'free' : 'taken';
+    const st  = mine ? '你' : x.bot ? '机器人 · 可接管' : free ? '空位' : (x.online ? '被占了' : '掉线中');
+    return `<button class="card ${x.role.toLowerCase()} ${cls}" data-role="${x.role}" ${free||mine?'':'disabled'}>
+      <span class="l">${x.role}</span>
+      <span class="m"><b>${x.name}</b><span>${ROLE_DESC[x.role].replace(/<\/?b>/g,'')}</span></span>
+      <span class="st">${st}</span>
+    </button>`;
+  }).join('');
+  box.querySelectorAll('.card').forEach(btn => {
+    btn.onclick = () => {
+      const r = btn.dataset.role;
+      if (btn.classList.contains('taken')) return;
+      Sfx.unlock();
+      netSend({ type:'pick', role:r });
+    };
+  });
+  const w = Net.members.waiting || 0;
+  const seated = Net.members.seats.filter(x => x.taken).length;
+  const bots = Net.members.seats.filter(x => x.bot).length;
+  $('pickFoot').innerHTML = `已入座 <b>${Net.online}</b> 人 · 已选角 <b>${seated}</b>/3`
+    + (bots ? `<br>其中 <b>${bots}</b> 个是机器人，随时可以接管` : '')
+    + (w ? `<br>还有 <b>${w}</b> 人没选` : '');
+}
+/* =========================================================
+   语音接口占位（本期不接，留给后续 RTC 服务接入）
+   ---------------------------------------------------------
+   微信 X5 内核编译期移除了 RTCPeerConnection，H5 内做不了实时语音。
+   真要做只能走：① 第三方 RTC（声网/腾讯 TRTC，需企业资质+HTTPS+按分钟计费）
+               ② 改成微信小程序（用官方实时语音组件）
+   现在这个游戏的立意是「坐在一起各看各屏」，面对面吼比音频混流清楚得多，
+   所以本期只留接口，不实现。
+
+   接入时要改的三个点：
+     Voice.join(room, role)  —— 选完角后进语音频道
+     Voice.leave()           —— 退出房间时离开
+     Voice.mute(bool)        —— 界面上的静音开关
+   ========================================================= */
+const Voice = {
+  supported: false,          /* 本期恒为 false；接入 RTC 后改成能力探测 */
+  state: 'off',              /* off | joining | on | error */
+  join(room, role){          /* 预留：接 RTC 时在这里初始化引擎并进频道 */
+    this.state = 'off';
+    return false;
+  },
+  leave(){ this.state = 'off'; },
+  mute(on){ /* 预留 */ },
+  onStateChange: null        /* 预留：function(state){}，界面据此显示状态 */
+};
+
+$('pickSkip').onclick = () => { hidePick(); $('lobby').classList.add('on'); };
+
+/* =========================================================
+   LLM 文案接口（预留，本期不接）
+   ---------------------------------------------------------
+   现在称号是模板池按「本局事实」挑的，18 条已经够用。
+   接 LLM 有三件事要先解决，所以本期不接：
+     ① 结算页不能等：模型 1~3 秒才返回，玩家这时候已经在看战报了
+     ② 不能没网就白屏：必须能退回模板文案
+     ③ 成本：90 秒一局，路演现场会连着刷很多次
+   接入方式：服务端在 result 报文里多带一个 roast 字段
+     { roast: { A:{title,roast}, B:{...}, C:{...} } }
+   前端 netOnResult 看到就覆盖 —— 下面这段已经接好了，服务端加字段即可。
+   ========================================================= */
+const Roast = {
+  enabled: false,
+  last: null,
+  apply(netRoast){
+    if (!netRoast || !S.netAwards) return false;
+    let hit = 0;
+    ['A','B','C'].forEach(k => {
+      const r = netRoast[k];
+      if (r && r.title && r.roast){ S.netAwards[k] = { title:String(r.title).slice(0,12), roast:String(r.roast).slice(0,40) }; hit++; }
+    });
+    this.last = hit ? netRoast : null;
+    return hit > 0;
+  }
+};
+
+function renderSeats(){
+  const box = $('seats');
+  if (!Net.members || !Net.members.seats){ box.innerHTML = ''; return; }
+  box.innerHTML = Net.members.seats.map(x => {
+    /* 机器人席位 / 掉线由 AI 代打：必须跟「真人在线」一眼分得开，
+       否则玩家会以为队友在摸鱼，实际对面根本没人 */
+    const cls = x.bot ? 'bot' : (x.taken && !x.online) ? 'drop' : x.taken ? 'on' : '';
+    const st = !x.taken ? '空位'
+             : x.bot ? '机器人代打'
+             : x.online ? (x.isHost ? '房主' : '在线')
+             : '掉线 · AI 代打';
+    const tag = x.bot ? '<span class="tag">AI</span>' : (x.taken && !x.online) ? '<span class="tag">AI</span>' : '';
+    return `<div class="seat ${cls} ${x.role===Net.role?'me':''} ${x.ai&&!x.bot?'ai':''}">
+      <div class="r">${x.role}</div><div class="n">${x.name}</div>
+      <div class="s">${st}</div>${tag}
+    </div>`;
+  }).join('');
+  const seated = Net.members.seats.filter(x => x.taken && x.online).length;
+  const bots = Net.members.seats.filter(x => x.bot).length;
+  const waiting = Net.members.waiting || 0;
+  $('lobbyStart').disabled = !Net.host || seated < 3;
+  $('lobbyStart').textContent = !Net.host ? '等房主开局'
+    : seated >= 3 ? '开始演练'
+    : waiting > 0 ? '还有人没选角' : '还差 ' + (3-seated) + ' 人';
+  $('lobbySolo').style.display = Net.host ? '' : 'none';
+  $('lobbySolo').textContent = bots ? '单人试玩（已有 ' + bots + ' 个机器人）' : '单人试玩 · 机器人补位';
+  /* 没选角的人给个入口回去选 */
+  $('lobbySub').innerHTML = seated >= 3
+    ? '三人到齐。<b>' + (Net.host ? '你是房主，点开始。' : '等房主点开始。') + '</b>'
+    : (Net.role ? '' : '<b style="color:#ff8b82">你还没选角色</b> —— ')
+      + '把这张二维码给队友扫，或者把房间号报给他们。<br>已选角 <b>' + seated + '/3</b>'
+      + (bots ? ' · 其中 <b>' + bots + '</b> 个是机器人' : '')
+      + (waiting > 0 ? ' · 还有 <b>' + waiting + '</b> 人在选' : '') + '。'
+      + (!Net.role ? '<br><button class="skip" id="lobbyRepick">去选角色</button>' : '');
+  const rp = $('lobbyRepick');
+  if (rp) rp.onclick = showPick;
+  const nb = $('nbBot');
+  if (nb){
+    nb.style.display = bots ? '' : 'none';
+    nb.textContent = '机器人 ×' + bots;
+  }
+  /* 顶栏内容变了高度就变，舞台缩放要重算 —— 否则底部被切 */
+  if (Net._lastBots !== bots){ Net._lastBots = bots; fit(); }
+}
+/* =========================================================
+   扫码地址解析：二维码里到底该写哪个地址
+   ---------------------------------------------------------
+   坑：房主用 127.0.0.1 / localhost 打开时，location.origin 里的
+   127.0.0.1 在手机上指的是「手机自己」，扫出来 100% 是死链。
+   早期版本只弹警告、不换码 —— 码是真的，但装的是死链。
+   现在改成：发现是回环地址就自动换成服务端报的第一块局域网 IP。
+   ========================================================= */
+const ScanHost = {
+  origin: null,      /* 最终决定写进二维码的 origin */
+  lanIP: '',         /* 服务端给的第一块局域网 IP */
+  port: location.port || '',
+  loopback: /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])/i.test(location.origin),
+  /* 公网模式：已经在 HTTPS 域名 / 反代后面（服务端从 X-Forwarded-* 判断）。
+     此时二维码必须原样写 location.origin —— 换成内网 IP 反而会让队友扫不上。 */
+  public: false,
+  ready: null
+};
+/* 拿一次局域网 IP，缓存起来（同一次会话只问一次服务端） */
+function loadScanHost(){
+  if (ScanHost.ready) return ScanHost.ready;
+  ScanHost.ready = fetch('/lanips').then(r => r.json()).then(d => {
+    ScanHost.lanIP = (d.ips && d.ips[0]) || '';
+    ScanHost.port = d.port || ScanHost.port;
+    ScanHost.public = !!d.public;
+    return ScanHost;
+  }).catch(() => ScanHost);
+  return ScanHost.ready;
+}
+/* 当前该往二维码里写的 origin：回环 → 换局域网 IP；否则用自己。
+   公网部署（https + 域名）时 location.origin 本来就是对的，原样返回 ——
+   注意这里不能无条件拼 location.protocol：本地调试用 http 打开时拼出来还是 http，
+   而公网环境下必须保持 https，否则微信会把码当不安全链接拦掉。 */
+function scanOrigin(){
+  if (ScanHost.public) return location.origin;
+  if (ScanHost.loopback && ScanHost.lanIP){
+    return location.protocol + '//' + ScanHost.lanIP + (ScanHost.port ? ':' + ScanHost.port : '');
+  }
+  return location.origin;
+}
+/* 统一取码入口：watch=true 时多带 &watch=1（观战码） */
+function fetchQR(room, watch){
+  const q = '/qr?room=' + encodeURIComponent(room) + '&origin=' + encodeURIComponent(scanOrigin()) + (watch ? '&watch=1' : '');
+  return fetch(q).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
+}
+/* 顶栏小码：只在「联机落地页」显示。
+   本地同屏（file:// 双击）没有服务端，生成不了真码 —— 但绝不能留一个空白方块，
+   那看起来像页面坏了。直接整块隐藏，把位置让给「本地演示」标记。 */
+function paintTopQR(){
+  const box = $('topQrBox');
+  if (!box) return;
+  if (!netMode() || Net.on){
+    box.innerHTML = '';
+    box.style.display = 'none';          /* 不占位，不留空白块 */
+    const t = $('topLocalTag'); if (t) t.style.display = netMode() ? 'none' : '';
+    return;
+  }
+  box.style.display = '';
+  const t = $('topLocalTag'); if (t) t.style.display = 'none';
+  box.innerHTML = '<span style="font-size:9px;color:#9aa0aa;margin:auto">···</span>';
+  loadScanHost().then(() => fetchQR(roomNo, false)).then(svg => {
+    box.innerHTML = svg;
+    const s = box.querySelector('svg');
+    if (s){ s.removeAttribute('width'); s.removeAttribute('height'); }
+  }).catch(() => { box.style.display = 'none'; });   /* 取不到码就整块隐藏，别留空块 */
+}
+
+/* =========================================================
+   微信环境检测
+   ---------------------------------------------------------
+   微信内置浏览器（X5 / WKWebView）会拦 http 明文 + 局域网 IP，
+   表现是「无法确认该网页的安全性」或「已停止访问该网页」。
+   代码层面拦不住，但必须明确告诉玩家「这不是坏了，换浏览器打开」。
+   ========================================================= */
+const IN_WECHAT = /MicroMessenger/i.test(navigator.userAgent);
+const IN_X5 = /QQBrowser|X5|Tbs/i.test(navigator.userAgent);
+
+function drawLobbyQR(){
+  const box = $('lobbyQrWrap');
+  const warn = $('lobbyWarn');
+  $('lobbyUrl').textContent = location.origin + location.pathname + '?room=' + Net.room;
+  box.innerHTML = '<div style="width:150px;height:150px;display:grid;place-items:center;color:#8b919b;font-size:11px">生成中…</div>';
+  const notes = [];
+  /* 先问局域网 IP，再生成码 —— 否则回环地址那一版白画一次 */
+  loadScanHost().then(() => {
+    const url = scanOrigin() + location.pathname + '?room=' + Net.room;
+    $('lobbyUrl').textContent = url;
+    if (ScanHost.public){
+      /* 公网 HTTPS：码里就是域名，微信里直接能开，不用任何提示 */
+      if (location.protocol !== 'https:'){
+        notes.push('⚠ 当前是 <b>http</b> 访问，微信可能拦截这个链接。<br>请改用 <b>https://' + location.host + '</b> 打开本页。');
+      }
+    } else if (ScanHost.loopback && !ScanHost.lanIP){
+      notes.push('⚠ 没查到本机局域网 IP，手机可能扫不上。<br>请确认电脑已连 Wi-Fi，且手机连同一个 Wi-Fi。');
+    } else if (ScanHost.loopback){
+      notes.push('已自动把二维码换成局域网地址 <b>' + ScanHost.lanIP + '</b>，手机连同一个 Wi-Fi 就能扫。');
+    }
+    if (IN_WECHAT && !ScanHost.public){
+      notes.push('📱 检测到你在<b>微信</b>里打开：微信会拦截 http 局域网链接。<br>'
+        + '扫码后若提示「无法确认该网页的安全性」，点右上角 <b>···</b> → <b>在浏览器打开</b>。');
+    }
+    return fetchQR(Net.room, false);
+  }).then(svg => {
+    box.innerHTML = svg;
+    const s = box.querySelector('svg');
+    if (s){ s.setAttribute('width','150'); s.setAttribute('height','150'); s.style.display='block'; }
+    paintWarn(warn, notes);
+  }).catch(() => {
+    /* 服务端 /qr 不可用：宁可留明确文字，也不画扫不出来的假码 */
+    box.innerHTML = '<div style="width:150px;height:150px;display:grid;place-items:center;color:#ff8b82;'
+      + 'font-size:11px;line-height:1.6;padding:8px;text-align:center">二维码服务不可用<br>请让队友手动输入房间号</div>';
+    paintWarn(warn, notes.concat(['二维码生成失败。<b>让队友直接输入房间号 ' + Net.room + '</b> 也能进房。']));
+  });
+}
+function paintWarn(el, notes){
+  if (!el) return;
+  if (!notes.length){ el.style.display = 'none'; el.innerHTML = ''; return; }
+  el.style.display = 'block';
+  el.innerHTML = notes.join('<br>');
+}
+
+/* =========================================================
+   方案A③：捣乱鬼开关（只有房主能改，服务端做权限校验）
+   ========================================================= */
+function syncImpUI(){
+  const opts = $('lobbyOpts'), chk = $('chkImp'), lab = $('impOpt');
+  if (!opts || !chk) return;
+  /* 非房主：不显示这一行，避免看到点不动的控件 */
+  const host = Net.on && Net.host && !Net.watch;
+  opts.style.display = host ? 'flex' : 'none';
+  chk.checked = !!Net.allowImp;
+  if (lab) lab.classList.toggle('on', !!Net.allowImp);
+}
+$('chkImp').onchange = (e) => {
+  const allow = !!e.target.checked;
+  Net.allowImp = allow;                      /* 乐观更新，服务端 room 广播会再对齐 */
+  netSend({ type:'setimp', allow });
+  syncImpUI();
+};
+
+/* =========================================================
+   方案A④：观战快捷入口
+   ---------------------------------------------------------
+   以前要手动在地址后面拼 &watch=1，投屏时很容易漏。
+   ========================================================= */
+function watchURL(){
+  return scanOrigin() + location.pathname + '?room=' + Net.room + '&watch=1';
+}
+function copyText(t){
+  /* 微信 X5 / 部分安卓 WebView 里 navigator.clipboard 直接 reject，必须有 execCommand 兜底 */
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    return navigator.clipboard.writeText(t).then(() => true).catch(() => legacyCopy(t));
+  }
+  return Promise.resolve(legacyCopy(t));
+}
+function legacyCopy(t){
+  try{
+    const ta = document.createElement('textarea');
+    ta.value = t; ta.setAttribute('readonly','');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  }catch(e){ return false; }
+}
+$('btnWatchLink').onclick = () => {
+  const u = watchURL();
+  copyText(u).then(ok => {
+    if (ok) toast('观战链接已复制，打开即可投屏');
+    else { $('lobbyUrl').textContent = u; toast('复制失败，链接已显示在下方，长按复制'); }
+  });
+};
+$('btnWatchQR').onclick = () => {
+  const box = $('watchQrBox'), wrap = $('watchQrWrap');
+  if (box.style.display === 'flex'){ box.style.display = 'none'; return; }
+  $('watchQrUrl').textContent = watchURL();
+  wrap.innerHTML = '<div style="width:110px;height:110px;display:grid;place-items:center;color:#8b919b;font-size:10px">生成中…</div>';
+  fetchQR(Net.room, true).then(svg => {
+    wrap.innerHTML = svg;
+    const s = wrap.querySelector('svg');
+    if (s){ s.removeAttribute('width'); s.removeAttribute('height'); }
+    box.style.display = 'flex';
+  }).catch(() => {
+    wrap.innerHTML = '<div style="width:110px;height:110px;display:grid;place-items:center;color:#ff8b82;font-size:10px;text-align:center;padding:6px">观战码生成失败<br>用「复制观战链接」</div>';
+    box.style.display = 'flex';
+  });
+};
+$('watchQrClose').onclick = () => { $('watchQrBox').style.display = 'none'; };
+/* 保留假码函数但不再用于大厅 —— 万一以后要本地生成可扫的码，这里是改造起点 */
+function drawFakeQR(q, url){
+  const x = q.getContext('2d'), N = q.width;
+  x.fillStyle = '#fff'; x.fillRect(0,0,N,N); x.fillStyle = '#0c0c0e';
+  const finder = (cx,cy) => { x.fillRect(cx,cy,7,7); x.fillStyle='#fff'; x.fillRect(cx+1,cy+1,5,5); x.fillStyle='#0c0c0e'; x.fillRect(cx+2,cy+2,3,3); };
+  let seed = 0; for (const ch of url) seed = (seed*31 + ch.charCodeAt(0)) >>> 0;
+  for (let i=0;i<N;i++) for (let j=0;j<N;j++){
+    const inF = (i<8&&j<8)||(i<8&&j>N-9)||(i>N-9&&j<8); if (inF) continue;
+    seed = (seed*1664525 + 1013904223) >>> 0; if ((seed>>>16)%2) x.fillRect(j,i,1,1);
+  }
+  finder(0,0); finder(N-7,0); finder(0,N-7);
+  x.fillStyle = '#17181b'; x.fillRect(N-8,N-8,8,8);
+  x.fillStyle = '#f2c81e'; x.fillRect(N-7,N-7,6,6);
+}
+
+/* ---------- 把服务端快照套进本地渲染层 ---------- */
+function applySnap(m){
+  const playing = m.phase === 'playing';
+  /* 还在大厅阶段：没选角的停在选角页，选过的看大厅 */
+  if (Net.watch){
+    /* 观战：永远直接看三屏，不弹任何遮罩 */
+    hidePick(); $('lobby').classList.remove('on'); $('home').classList.remove('on');
+  } else if (m.phase === 'idle' || m.phase === 'ready'){
+    if (!Net.role) showPick();
+    else { hidePick(); $('lobby').classList.add('on'); }
+  } else {
+    hidePick(); $('lobby').classList.remove('on');
+  }
+
+  /* 把服务端状态写进本地 S，渲染层照旧读 S —— 渲染代码零改动 */
+  S.phase = m.phase; S.wave = m.wave; S.step = m.step;
+  S.remaining = m.remaining; S.stepDur = m.stepDur; S.hold = m.hold ? now()+1e9 : 0;
+  S.pressure = m.pressure; S.flow = m.flow;
+  S.alarm = m.alarm; S.flash = m.flash; S.lockUntil = m.lock ? now()+300 : 0;
+  S.timeLeft = m.timeLeft; S.mistakes = m.mistakes; S.misTouch = m.misTouch;
+  S.vents = m.vents; S.pwUsed = m.pwUsed; S.impCount = m.impCount;
+  S.blackoutUntil = m.blackout > 0 ? now() + m.blackout*1000 : 0; S.blackoutBy = m.blackoutBy;
+  S.imp = { until: m.imp ? now()+300 : 0, text: m.imp || '' };
+  S.flipUntil = m.flip ? now()+300 : 0; S.swapUntil = m.swap ? now()+300 : 0;
+  S.page = m.page; S.sym = m.sym; S.ctrl = Object.assign({}, S.ctrl, m.ctrl);
+  S.ventStep = !!m.ventStep;
+  S.log = m.log || [];
+  if (m.vent) S.vent = { state:m.vent.state, diff:m.vent.diff, prog:m.vent.prog, n:m.vent.n, who:m.vent.who || null };
+  else S.vent = { state:'idle', diff:null, prog:0, n:0, who:null };
+  /* 弱网平滑用：记下「这个 remaining 是什么时候收到的」，之后用本地时钟外推 */
+  S.remainingBase = m.remaining; S.remainingAt = now();
+  S.emg = { A:false, B:false, C:false };
+  if (Net.watch) S.emg = Object.assign({ A:false, B:false, C:false }, m.emg || {});
+  else if (Net.role === 'A') S.emg.A = !!m.emg; else if (Net.role === 'B') S.emg.B = !!m.emg; else if (Net.role === 'C') S.emg.C = !!m.emg;
+  if (!playing && m.phase !== 'over'){ S.deadline = 0; }
+  render();
+}
+function netOnEvent(m){
+  switch(m.ev){
+    case 'step': Sfx.tick(); break;
+    case 'penalty': Sfx.bad(); haptic('penalty'); break;
+    case 'blackout': Sfx.zap(); haptic('blackout'); break;
+    case 'imp': Sfx.imp(); haptic('imp');
+      $('imp').innerHTML = '<span class="who">AI 捣乱鬼</span>' + (m.text||''); $('imp').classList.add('on');
+      break;
+    case 'vent':
+      if (m.state === 'ok'){ Sfx.ok(); haptic('ventOk'); }
+      else if (m.state === 'desync'){ Sfx.bad(); haptic('desync'); }
+      break;
+    case 'waveclear': Sfx.ok(); haptic('win'); break;
+    case 'phase': Sfx.ok(); break;
+    case 'tick': Sfx.tick(); break;
+  }
+}
+function netOnResult(m){
+  Net.result = m;
+  S.phase = 'over'; S.t1 = S.t0 = now() - (m.awards.sec*1000);
+  S.netAwards = m.awards; S.netReason = m.reason;
+  /* 服务端若下发了 LLM 生成的文案，覆盖模板称号（接口已就绪，服务端加字段即可） */
+  if (m.roast) Roast.apply(m.roast);
+  render();
+  if (m.reason === 'timeout'){ Sfx.bad(); haptic('boom'); }
+  else { Sfx.ok(); haptic('win'); }
+}
+
+$('lobbyStart').onclick = () => { Sfx.unlock(); netSend({ type:'start' }); };
+$('lobbySolo').onclick   = () => { Sfx.unlock(); netSend({ type:'start', solo:true }); };
+$('lobbyQuit').onclick   = netQuit;
+
+/* =========================================================
+   联机模式下的输入改道：本地 op() 换成上报
+   ========================================================= */
+function op(control, action, value){
+  if (!Net.on){ localOp(control, action, value); return; }
+  if (Net.role !== 'B' && control !== 'emgA' && control !== 'emgC') return;
+  /* 联机时也要有即时手感：不等服务端回包，先在本地给触感。
+     弱网下回包可能晚 300ms+，等它再震等于按钮没反应。 */
+  const isEmg = control === 'btnRed' || control === 'emgA' || control === 'emgC';
+  if (action === 'press') haptic(isEmg ? 'emgDown' : 'tap');
+  else if (action === 'set' || action === 'toggle' || action === 'commit') haptic('tap');
+  netSend({ type:'op', control, action, value: value === undefined ? null : value });
+}
+function netStart(){ netSend({ type:'start' }); }
+function netReset(){ netSend({ type:'reset' }); }
+function netImp(){ netSend({ type:'imp' }); }
+
+/* ---------- 舞台自适应缩放 ---------- */
+/* 舞台自适应：宽高都要看。
+   联机模式下只有一屏（340 宽），宽度通常够，但 740 高 + 顶栏会超出视口，
+   所以必须同时按高度算 —— 否则底部会被切掉。 */
+function fit(){
+  const st = $('stage');
+  const w = st.scrollWidth || 1140, h = st.scrollHeight || 776;
+  const net = document.body.classList.contains('net');
+  /* 联机模式顶部有 netbar + body padding；同屏模式有顶栏。
+     netbar 的高度必须实测：加了机器人提示、静音按钮之后它可能换行变高，
+     写死 64 会把舞台底部切掉（结算页最明显）。 */
+  let chromeH = 30;
+  if (net){
+    const nb = $('netbar');
+    const nbH = nb && nb.offsetHeight ? nb.offsetHeight : 36;
+    chromeH = nbH + 28;
+  }
+  const availW = window.innerWidth - (net ? 20 : 24);
+  const availH = window.innerHeight - chromeH;
+  const s = Math.min(1, availW / w, availH / h);
+  st.style.transform = s < 1 ? `scale(${s})` : '';
+  $('stageWrap').style.height = (h * s) + 'px';
+}
+window.addEventListener('resize', fit);
+
+/* ---------- 弱网平滑 ----------
+   服务端 10Hz 推快照。Wi-Fi 一抖，倒计时会一格一格跳，泄压进度条会回弹。
+   倒计时：拿到快照后用本地时钟外推，快照到了再对齐（只改显示，不改权威）。
+   泄压进度：progShown 缓动追服务端值，服务端仍然是唯一判定者。 */
+function smoothLoop(){
+  if (S.phase === 'playing' && !S.hold){
+    if (Net.on && S.remainingAt && S.remainingBase !== undefined){
+      S.remaining = Math.max(0, S.remainingBase - (now() - S.remainingAt)/1000);
+    }
+    const v = S.vent;
+    const tgt = (v && v.state === 'hold') ? v.prog : 0;
+    ventProgShown += (tgt - ventProgShown) * 0.2;
+    if (Math.abs(tgt - ventProgShown) < 0.004) ventProgShown = tgt;
+    renderVentHud();
+    if (Net.on) renderA();
+  }
+  requestAnimationFrame(smoothLoop);
+}
+requestAnimationFrame(smoothLoop);
+
+/* ---------- 模式切换：联机 or 本地同屏 ---------- */
+makeRoom();
+/* ICP 备案号：拿到备案号后填在这里，页面底部自动展示并链接到工信部网站。
+   留空则不显示（备案前域名不对外访问，本来也不需要悬挂）。 */
+const ICP_NO = '';
+if (ICP_NO){
+  const b = $('beian'), l = $('beianLink');
+  if (b && l){ l.textContent = ICP_NO; b.style.display = 'block'; }
+}
+/* ?dbg=1：把调试控件放出来（路演彩排用）。必须在连服务之前就加 class ——
+   观战端不会走 syncImpUI()，靠那里加会漏。 */
+if (qs().has('dbg')) document.body.classList.add('dbg');
+if (netMode()){
+  $('btnStart').onclick = () => { Sfx.unlock(); netStart(); };
+  $('btnReset').onclick = netReset;
+  $('btnImp').onclick   = () => { Sfx.unlock(); netImp(); };
+  /* 联机模式：真机游玩，调试面板不该占地方（想看用 ?dbg=1 打开） */
+  if (!new URLSearchParams(location.search).has('dbg')){
+    const con = document.querySelector('.console'); if (con) con.style.display = 'none';
+  }
+  netEnter();
+  /* 选完角、舞台变成单屏后要重算一次缩放 */
+  setTimeout(fit, 60);
+} else {
+  $('btnStart').onclick = () => { Sfx.unlock(); startGame(); };
+  $('btnReset').onclick = () => { resetState(); render(); };
+  $('btnImp').onclick   = () => { Sfx.unlock(); if(S.phase!=='playing'){ toast('先开始演练，捣乱鬼才肯出场'); return; } summonImp(true); };
+  render(); fit();
+  setInterval(tick,100);
+}
+/* ---------- 调试：?auto=1 自动开局；?wave=2 直接跳第三波；?t=秒 模拟推进 ---------- */
+(function(){
+  const q=new URLSearchParams(location.search);
+  if(q.has('auto')){
+  startGame(); S.hold=now()+50;
+  const w=+(q.get('wave')||0);
+  if(w){ setTimeout(()=>{ enterWave(w); S.hold=0; S.deadline=now()+12000; S.remaining=S.stepDur; },120); }
+  if(q.has('step')) setTimeout(()=>{ const n=+q.get('step'); for(let i=0;i<n;i++){ S.step=i; setStep(); } },200);
+  if(q.has('end')) setTimeout(()=>{ enterWave(2); S.t1=now(); S.phase='over'; S.vents=1; S.misTouch=2; S.pwUsed=1; S.impCount=2;
+    S.timeLeft=Math.max(0,TOTAL_SEC-(S.t1-S.t0)/1000);
+    logEv('ok','第三波 第1步 · 三端齐按 2 秒（误差 0.42s）');
+    logEv('miss','B 按下耗电开关 → C 屏断电 3 秒');
+    logEv('miss','AI 捣乱鬼：把 B 的面板翻了 180°');
+    logEv('miss','第二波 第3步 · 按错控件 cableBlue');
+    logEv('ok','第二波 第2步 · 左阀门 上推'); logEv('ok','第一波 第1步 · 左阀门 上推'); render();
+    if(q.has('report')) setTimeout(makeReport,60); },160);
+  if(q.has('bo')) setTimeout(()=>{ op('btnYel','press'); },400);
+  if(q.has('imp')) setTimeout(()=>{ summonImp(true); },400);
+  }
+})();
+</script>
+</body>
+</html>

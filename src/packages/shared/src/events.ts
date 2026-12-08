@@ -1,4 +1,4 @@
-import type { ActionType, ClientRoomView, PlayerRole, SfxType } from './types.js';
+import type { ClientRoomView, ControlId, PlayerRole, SfxType } from './types.js';
 
 export const SOCKET_EVENTS = {
   ROOM_CREATE: 'room:create',
@@ -9,13 +9,8 @@ export const SOCKET_EVENTS = {
   ROOM_REMOVE_BOT: 'room:remove_bot',
   ROOM_START_GAME: 'room:start_game',
   ROOM_REMATCH: 'room:rematch',
-  GAME_OPERATE_CONTROL: 'game:operate_control',
-  GAME_RADAR_DENOISE: 'game:radar_denoise',
-  GAME_RADAR_STABILIZE: 'game:radar_stabilize',
-  GAME_MANUAL_CRANK: 'game:manual_crank',
-  GAME_CALIBRATE_ADJUST: 'game:calibrate_adjust',
-  GAME_SYNC_HOLD_START: 'game:sync_hold_start',
-  GAME_SYNC_HOLD_END: 'game:sync_hold_end',
+  /** 三端统一的操作上报入口：A 的泄压钮、B 的六个控件、C 的泄压钮都走这里 */
+  GAME_OP: 'game:op',
   ROOM_JOINED: 'room:joined',
   GAME_STATE_UPDATE: 'game:state_update',
   GAME_SFX_TRIGGER: 'game:sfx_trigger',
@@ -64,32 +59,21 @@ export interface RoomRematchPayload {
   rotateRoles?: boolean;
 }
 
-export interface GameOperateControlPayload {
+/**
+ * 操作上报。服务端从 socket 闭包取真实 role，不信 payload 里的任何身份字段。
+ *   lever  —— controlId: 'leverL' | 'leverR'，value: 'up' | 'down'
+ *   slider —— controlId: 'slider'，value: 0..1，action: 'commit' 表示松手提交
+ *   cable  —— controlId: 'cableRed' | 'cableBlue' | 'cableYel'（拔插切换）
+ *   emg    —— action: 'press' | 'release'（三端各自的泄压钮）
+ *   power  —— B 的耗电开关，按一次 C 屏断电
+ */
+export interface GameOpPayload {
   roomId: string;
   clientId: string;
-  controlId: string;
-  actionType: ActionType;
-}
-
-export interface GameRadarActionPayload {
-  roomId: string;
-  clientId: string;
-}
-
-export interface GameManualCrankPayload {
-  roomId: string;
-  clientId: string;
-}
-
-export interface GameCalibrateAdjustPayload {
-  roomId: string;
-  clientId: string;
-  delta: number;
-}
-
-export interface GameSyncHoldPayload {
-  roomId: string;
-  clientId: string;
+  op: 'lever' | 'slider' | 'cable' | 'emg' | 'power';
+  controlId?: ControlId;
+  value?: string | number;
+  action?: 'press' | 'release' | 'commit';
 }
 
 export interface RoomJoinedPayload {
@@ -120,13 +104,7 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.ROOM_REMOVE_BOT]: (payload: RoomBotPayload) => void;
   [SOCKET_EVENTS.ROOM_START_GAME]: (payload: RoomStartGamePayload) => void;
   [SOCKET_EVENTS.ROOM_REMATCH]: (payload: RoomRematchPayload) => void;
-  [SOCKET_EVENTS.GAME_OPERATE_CONTROL]: (payload: GameOperateControlPayload) => void;
-  [SOCKET_EVENTS.GAME_RADAR_DENOISE]: (payload: GameRadarActionPayload) => void;
-  [SOCKET_EVENTS.GAME_RADAR_STABILIZE]: (payload: GameRadarActionPayload) => void;
-  [SOCKET_EVENTS.GAME_MANUAL_CRANK]: (payload: GameManualCrankPayload) => void;
-  [SOCKET_EVENTS.GAME_CALIBRATE_ADJUST]: (payload: GameCalibrateAdjustPayload) => void;
-  [SOCKET_EVENTS.GAME_SYNC_HOLD_START]: (payload: GameSyncHoldPayload) => void;
-  [SOCKET_EVENTS.GAME_SYNC_HOLD_END]: (payload: GameSyncHoldPayload) => void;
+  [SOCKET_EVENTS.GAME_OP]: (payload: GameOpPayload) => void;
 }
 
 export interface ServerToClientEvents {

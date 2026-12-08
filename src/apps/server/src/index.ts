@@ -1,7 +1,10 @@
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzip as gzipCb } from 'node:zlib';
+import { promisify } from 'node:util';
 import dotenv from 'dotenv';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
@@ -21,6 +24,7 @@ import { RoomError, RoomManager } from './roomManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const gzipAsync = promisify(gzipCb);
 
 dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 dotenv.config();
@@ -43,6 +47,37 @@ fastify.get('/health', async () => ({
   timestamp: Date.now(),
 }));
 
+/* ── 扫码进房支持 ──────────────────────────────────────────────
+   房主如果用 127.0.0.1 / localhost 打开页面，二维码里写的就是回环地址，
+   手机扫了会指向手机自己 → 死链。前端拿到 ips 后把码换成本机局域网 IP。
+   public=true 表示已经在 HTTPS 域名 / 反代后面，此时内网 IP 毫无意义，
+   前端应原样使用 location.origin。 */
+const PUBLIC_ORIGIN = String(process.env.PUBLIC_ORIGIN || '')
+  .replace(/[^a-zA-Z0-9.:/-]/g, '')
+  .slice(0, 200);
+
+function lanIPs(): string[] {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter((item): item is os.NetworkInterfaceInfo =>
+      Boolean(item && item.family === 'IPv4' && !item.internal),
+    )
+    .map((item) => item.address);
+}
+
+function isProxied(headers: Record<string, unknown>): boolean {
+  return Boolean(
+    headers['x-forwarded-proto'] || headers['x-forwarded-for'] || headers['cf-connecting-ip'],
+  );
+}
+
+fastify.get('/lanips', async (request) => ({
+  ips: lanIPs(),
+  port: PORT,
+  publicOrigin: PUBLIC_ORIGIN || null,
+  public: Boolean(PUBLIC_ORIGIN || isProxied(request.headers as Record<string, unknown>)),
+}));
+
 const WEB_DIST_DIR = path.resolve(__dirname, '../../web/dist');
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -56,6 +91,13 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 if (existsSync(path.join(WEB_DIST_DIR, 'index.html'))) {
+  // 静态资源缓存 + gzip。
+  // 之前每个请求都读盘并明文回传，339KB 的 JS 在移动网络上要传很久；
+  // 这里按「文件路径 + mtime」缓存压缩结果，重复请求直接命中内存。
+  // 只用 Node 内置 zlib，不引新依赖。
+  const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json']);
+  const gzipCache = new Map<string, { mtimeMs: number; body: Buffer }>();
+
   fastify.setNotFoundHandler(async (request, reply) => {
     const rawUrl = (request.raw.url || '/').split('?')[0];
     if (
@@ -81,10 +123,30 @@ if (existsSync(path.join(WEB_DIST_DIR, 'index.html'))) {
     }
 
     const ext = path.extname(targetFile).toLowerCase();
-    const content = await readFile(targetFile);
+    const mime = MIME_TYPES[ext] || 'application/octet-stream';
+    const acceptEncoding = String(request.headers['accept-encoding'] || '');
+    const wantGzip = acceptEncoding.includes('gzip') && COMPRESSIBLE.has(ext);
+
+    if (!wantGzip) {
+      return reply.type(mime).send(await readFile(targetFile));
+    }
+
+    const info = await stat(targetFile);
+    const cached = gzipCache.get(targetFile);
+    let body: Buffer;
+    if (cached && cached.mtimeMs === info.mtimeMs) {
+      body = cached.body;
+    } else {
+      body = await gzipAsync(await readFile(targetFile));
+      gzipCache.set(targetFile, { mtimeMs: info.mtimeMs, body });
+    }
+
     return reply
-      .type(MIME_TYPES[ext] || 'application/octet-stream')
-      .send(content);
+      .type(mime)
+      .header('content-encoding', 'gzip')
+      .header('vary', 'accept-encoding')
+      .header('cache-control', ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable')
+      .send(body);
   });
 }
 
@@ -279,62 +341,9 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on(SOCKET_EVENTS.GAME_OPERATE_CONTROL, (payload) => {
+  socket.on(SOCKET_EVENTS.GAME_OP, (payload) => {
     try {
-      gameEngine.handleOperateControl(
-        payload.roomId,
-        payload.clientId,
-        payload.controlId,
-        payload.actionType,
-      );
-    } catch (err) {
-      emitSocketError(socket, err);
-    }
-  });
-
-  socket.on(SOCKET_EVENTS.GAME_RADAR_DENOISE, (payload) => {
-    try {
-      gameEngine.handleRadarDenoise(payload.roomId, payload.clientId);
-    } catch (err) {
-      emitSocketError(socket, err);
-    }
-  });
-
-  socket.on(SOCKET_EVENTS.GAME_RADAR_STABILIZE, (payload) => {
-    try {
-      gameEngine.handleRadarStabilize(payload.roomId, payload.clientId);
-    } catch (err) {
-      emitSocketError(socket, err);
-    }
-  });
-
-  socket.on(SOCKET_EVENTS.GAME_MANUAL_CRANK, (payload) => {
-    try {
-      gameEngine.handleManualCrank(payload.roomId, payload.clientId);
-    } catch (err) {
-      emitSocketError(socket, err);
-    }
-  });
-
-  socket.on(SOCKET_EVENTS.GAME_CALIBRATE_ADJUST, (payload) => {
-    try {
-      gameEngine.handleCalibrateAdjust(payload.roomId, payload.clientId, payload.delta);
-    } catch (err) {
-      emitSocketError(socket, err);
-    }
-  });
-
-  socket.on(SOCKET_EVENTS.GAME_SYNC_HOLD_START, (payload) => {
-    try {
-      gameEngine.handleSyncHoldStart(payload.roomId, payload.clientId);
-    } catch (err) {
-      emitSocketError(socket, err);
-    }
-  });
-
-  socket.on(SOCKET_EVENTS.GAME_SYNC_HOLD_END, (payload) => {
-    try {
-      gameEngine.handleSyncHoldEnd(payload.roomId, payload.clientId);
+      gameEngine.handleOp(payload.roomId, payload.clientId, payload);
     } catch (err) {
       emitSocketError(socket, err);
     }

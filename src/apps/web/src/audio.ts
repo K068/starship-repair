@@ -1,0 +1,510 @@
+/**
+ * 音频引擎：背景音乐 + 操作音效。全部 WebAudio 实时合成，零音频文件。
+ *
+ * 分两条总线：
+ *   bgmBus —— 背景音乐，默认压得很低（0.12），不抢人声喊话
+ *   sfxBus —— 操作音效，带压缩器，瞬态硬、低频有分量（力量感的来源）
+ *
+ * 浏览器禁止无手势自动播放，所以音乐在第一次点击 / 按键时才启动。
+ */
+
+/* ───────── 上下文与总线 ───────── */
+
+let ctx: AudioContext | null = null;
+let master: GainNode | null = null;
+let bgmBus: GainNode | null = null;
+let sfxBus: GainNode | null = null;
+let noiseBuf: AudioBuffer | null = null;
+
+export const BGM_VOLUME = 0.09;
+export const SFX_VOLUME = 0.3;
+
+function ensure(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (!ctx) {
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return null;
+    ctx = new Ctx();
+
+    master = ctx.createGain();
+    master.gain.value = 1;
+    master.connect(ctx.destination);
+
+    // 背景音乐：不压缩。它本来就平稳，压了只会被音效的瞬态挤掉。
+    bgmBus = ctx.createGain();
+    bgmBus.gain.value = BGM_VOLUME;
+    bgmBus.connect(master);
+
+    // 音效：自己挂压缩器当限幅器用。阈值放高、ratio 拉满，
+    // 平时不介入，只在多个重音叠在一起快要削波时把峰值按下去。
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -6;
+    comp.knee.value = 3;
+    comp.ratio.value = 12;
+    comp.attack.value = 0.001;
+    comp.release.value = 0.08;
+    sfxBus = ctx.createGain();
+    sfxBus.gain.value = SFX_VOLUME;
+    sfxBus.connect(comp);
+    comp.connect(master);
+
+    // 一秒白噪声，所有「咔」类瞬态共用
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  if (ctx.state === 'suspended') void ctx.resume();
+  return ctx;
+}
+
+/* ───────── 基础发声单元 ───────── */
+
+interface ToneOpts {
+  /** 起始频率 */
+  f: number;
+  /** 结束频率（不给则恒定） */
+  f2?: number;
+  /** 时长（秒） */
+  d: number;
+  type?: OscillatorType;
+  gain?: number;
+  /** 起音时间（秒），0 表示瞬发 */
+  attack?: number;
+  /** 相对当前时刻的延迟（秒） */
+  at?: number;
+  /** 走哪条总线 */
+  bus?: 'sfx' | 'bgm';
+  /** 低通截止频率，越低越闷 */
+  lp?: number;
+  /** 颤音深度（Hz） */
+  vib?: number;
+}
+
+function tone(o: ToneOpts): void {
+  const c = ensure();
+  if (!c || !master) return;
+  const t0 = c.currentTime + (o.at ?? 0);
+  const osc = c.createOscillator();
+  const g = c.createGain();
+  osc.type = o.type ?? 'sine';
+  osc.frequency.setValueAtTime(o.f, t0);
+  if (o.f2) osc.frequency.exponentialRampToValueAtTime(Math.max(1, o.f2), t0 + o.d);
+
+  const peak = o.gain ?? 0.2;
+  const atk = o.attack ?? 0;
+  g.gain.setValueAtTime(atk > 0 ? 0.0001 : peak, t0);
+  if (atk > 0) g.gain.exponentialRampToValueAtTime(peak, t0 + atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.d);
+
+  let node: AudioNode = osc;
+  if (o.lp) {
+    const f = c.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = o.lp;
+    node.connect(f);
+    node = f;
+  }
+  node.connect(g);
+  g.connect(o.bus === 'bgm' ? bgmBus! : sfxBus!);
+
+  if (o.vib) {
+    const lfo = c.createOscillator();
+    const lg = c.createGain();
+    lfo.frequency.value = 5.2;
+    lg.gain.value = o.vib;
+    lfo.connect(lg);
+    lg.connect(osc.frequency);
+    lfo.start(t0);
+    lfo.stop(t0 + o.d + 0.05);
+  }
+
+  osc.start(t0);
+  osc.stop(t0 + o.d + 0.05);
+}
+
+interface NoiseOpts {
+  d: number;
+  gain?: number;
+  /** 滤波类型与截止频率 */
+  filter?: BiquadFilterType;
+  freq?: number;
+  q?: number;
+  at?: number;
+  bus?: 'sfx' | 'bgm';
+}
+
+function noise(o: NoiseOpts): void {
+  const c = ensure();
+  if (!c || !noiseBuf) return;
+  const t0 = c.currentTime + (o.at ?? 0);
+  const src = c.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const g = c.createGain();
+  g.gain.setValueAtTime(o.gain ?? 0.2, t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.d);
+
+  let node: AudioNode = src;
+  if (o.filter) {
+    const f = c.createBiquadFilter();
+    f.type = o.filter;
+    f.frequency.value = o.freq ?? 2000;
+    f.Q.value = o.q ?? 1;
+    node.connect(f);
+    node = f;
+  }
+  node.connect(g);
+  g.connect(o.bus === 'bgm' ? bgmBus! : sfxBus!);
+  src.start(t0, Math.random() * 0.5);
+  src.stop(t0 + o.d + 0.02);
+}
+
+/**
+ * 「重击」三件套 —— 力量感的来源。
+ *   瞬态：极短的高频噪声，给出「咔」的冲击
+ *   躯体：快速下潜的正弦低频，给出「咚」的分量
+ *   余响：带通噪声尾巴，给出空间感
+ */
+function impact(power = 1, pitch = 1): void {
+  noise({ d: 0.02, gain: 0.55 * power, filter: 'highpass', freq: 2600 });
+  tone({ f: 165 * pitch, f2: 46 * pitch, d: 0.15, type: 'sine', gain: 0.95 * power });
+  tone({ f: 92 * pitch, f2: 38 * pitch, d: 0.22, type: 'triangle', gain: 0.5 * power });
+  noise({ d: 0.12, gain: 0.18 * power, filter: 'bandpass', freq: 900, q: 0.8 });
+}
+
+/** 机械「咔哒」：金属撞击感 */
+function clank(pitch = 1, power = 1): void {
+  noise({ d: 0.014, gain: 0.5 * power, filter: 'highpass', freq: 3200 });
+  tone({ f: 880 * pitch, f2: 310 * pitch, d: 0.06, type: 'square', gain: 0.2 * power, lp: 2400 });
+  tone({ f: 140 * pitch, f2: 52 * pitch, d: 0.18, type: 'sine', gain: 0.85 * power });
+  noise({ d: 0.1, gain: 0.14 * power, filter: 'bandpass', freq: 1700, q: 2 });
+}
+
+/* ───────── 操作音效 ───────── */
+
+export type LocalSfx =
+  | 'ui' // 普通按钮
+  | 'uiBack' // 取消 / 关闭
+  | 'ready' // 准备就绪
+  | 'ignite' // 点火起飞
+  | 'lever' // 扳阀门：最重的一下
+  | 'slider' // 滑杆刻度
+  | 'sliderCommit' // 滑杆松手
+  | 'cable' // 拔插线缆
+  | 'power' // 耗电开关
+  | 'emgDown' // 按下泄压钮
+  | 'emgUp' // 松开泄压钮
+  | 'flip'; // 翻手册页
+
+export function playLocal(type: LocalSfx): void {
+  try {
+    switch (type) {
+      case 'ui':
+        impact(0.42, 1.5);
+        tone({ f: 620, f2: 420, d: 0.05, type: 'triangle', gain: 0.06 });
+        break;
+      case 'uiBack':
+        impact(0.32, 1.2);
+        tone({ f: 420, f2: 260, d: 0.07, type: 'triangle', gain: 0.05 });
+        break;
+      case 'ready':
+        impact(0.7);
+        tone({ f: 523, d: 0.09, type: 'triangle', gain: 0.14 });
+        tone({ f: 784, d: 0.14, type: 'triangle', gain: 0.14, at: 0.08 });
+        break;
+      case 'ignite':
+        impact(1.1, 0.7);
+        noise({ d: 0.5, gain: 0.16, filter: 'lowpass', freq: 500, at: 0.05 });
+        tone({ f: 60, f2: 180, d: 0.5, type: 'sawtooth', gain: 0.12, lp: 900, at: 0.05 });
+        break;
+      case 'lever':
+        clank(0.9, 1.35);
+        impact(1.15, 0.8);
+        break;
+      case 'slider':
+        // 拖动过程完全静音：手指每秒移动几十次，刻度音会连成一片噪音。
+        // 反馈交给松手时的 sliderCommit。
+        break;
+      case 'sliderCommit':
+        clank(1.1, 1);
+        break;
+      case 'cable':
+        clank(1.3, 1.1);
+        tone({ f: 1400, f2: 260, d: 0.11, type: 'sawtooth', gain: 0.09, lp: 3000 });
+        break;
+      case 'power':
+        clank(0.7, 0.9);
+        tone({ f: 90, f2: 40, d: 0.2, type: 'sawtooth', gain: 0.16, lp: 600 });
+        break;
+      case 'emgDown':
+        impact(1.0, 0.62);
+        tone({ f: 70, d: 0.18, type: 'sawtooth', gain: 0.1, lp: 500, attack: 0.01 });
+        break;
+      case 'emgUp':
+        impact(0.4, 1.2);
+        break;
+      case 'flip':
+        noise({ d: 0.16, gain: 0.4, filter: 'bandpass', freq: 3200, q: 0.6 });
+        noise({ d: 0.05, gain: 0.45, filter: 'highpass', freq: 4000, at: 0.11 });
+        tone({ f: 190, f2: 90, d: 0.1, type: 'sine', gain: 0.35 });
+        break;
+    }
+  } catch {
+    // 静默失败，不影响对局
+  }
+}
+
+/* ───────── 服务端下发的音效 ───────── */
+
+export function playServer(type: string): void {
+  try {
+    switch (type) {
+      case 'click':
+        // 静默：点击反馈交给画面按压动画
+        break;
+      case 'tick':
+        // 静默：每步开始都响，玩家没碰也出声，最招人烦的就是它
+        break;
+      case 'ok':
+        // 极轻的一声闷响，只作为「这步对了」的确认，不抢操作音
+        tone({ f: 196, f2: 147, d: 0.09, type: 'sine', gain: 0.05 });
+        break;
+      case 'alarm':
+        tone({ f: 330, d: 0.14, type: 'sine', gain: 0.045 });
+        break;
+      case 'error':
+        navigator.vibrate?.([120, 40, 120]);
+        impact(0.75, 0.55);
+        tone({ f: 190, f2: 110, d: 0.2, type: 'sawtooth', gain: 0.12, lp: 1200 });
+        break;
+      case 'blackout':
+        navigator.vibrate?.([160, 60, 160]);
+        clank(0.6, 0.9);
+        tone({ f: 130, f2: 34, d: 0.4, type: 'sawtooth', gain: 0.18, lp: 700 });
+        break;
+      case 'vent_ok':
+        impact(0.9, 0.75);
+        noise({ d: 0.4, gain: 0.1, filter: 'highpass', freq: 3000 });
+        tone({ f: 392, d: 0.2, type: 'sine', gain: 0.08, at: 0.1 });
+        break;
+      case 'imp':
+        // 捣乱鬼：两声低沉的下行，音调压到不刺耳
+        tone({ f: 220, d: 0.1, type: 'triangle', gain: 0.06, lp: 1400 });
+        tone({ f: 165, d: 0.16, type: 'triangle', gain: 0.06, lp: 1200, at: 0.1 });
+        break;
+      case 'victory':
+        [392, 494, 587, 784].forEach((f, i) =>
+          tone({ f, d: i === 3 ? 0.4 : 0.12, type: 'sine', gain: 0.09, at: i * 0.11 }),
+        );
+        break;
+      case 'explosion':
+        navigator.vibrate?.([200, 80, 200]);
+        impact(1.2, 0.45);
+        noise({ d: 0.7, gain: 0.2, filter: 'lowpass', freq: 380 });
+        tone({ f: 70, f2: 24, d: 0.6, type: 'sawtooth', gain: 0.18, lp: 400 });
+        break;
+    }
+  } catch {
+    // 静默失败
+  }
+}
+
+/* ───────── 背景音乐 ─────────
+   原创的太空歌剧风格：D 小调 i–VI–III–VII 循环。
+   大厅只有铺底和弦 + 慢速号角；对局中叠加八分音符脉冲与鼓点制造紧张；
+   结算只留铺底。整体音量压在 BGM_VOLUME，不抢人声。 */
+
+type BgmMode = 'lobby' | 'play' | 'result';
+
+const BPM = 92;
+const BEAT = 60 / BPM;
+const BAR = BEAT * 4;
+
+/** 每两小节一个和弦：频率组（Hz） */
+const CHORDS: number[][] = [
+  [146.83, 220.0, 293.66, 349.23], // Dm  : D3 A3 D4 F4
+  [116.54, 174.61, 233.08, 293.66], // Bb  : Bb2 F3 Bb3 D4
+  [174.61, 261.63, 349.23, 440.0], // F   : F3 C4 F4 A4
+  [130.81, 196.0, 261.63, 329.63], // C   : C3 G3 C4 E4
+];
+
+/** 号角动机（原创）：四句，每句两小节。单位是拍。 */
+const FANFARE: { f: number; beats: number; at: number }[] = (() => {
+  const n = (name: string): number => {
+    const m = /^([A-G])(#?)(\d)$/.exec(name);
+    if (!m) return 440;
+    const base: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+    const semis = base[m[1]] + (m[2] ? 1 : 0);
+    return 440 * Math.pow(2, (semis - 9) / 12 + (Number(m[3]) - 4));
+  };
+  const seq: [string, number][][] = [
+    // 句一（Dm）：上行五度开门
+    [['A4', 1], ['D5', 1], ['F5', 2], ['E5', 1], ['D5', 1], ['A4', 2]],
+    // 句二（Bb）：更高一层再走一遍
+    [['Bb4', 1], ['D5', 1], ['F5', 2], ['G5', 1], ['F5', 1], ['D5', 2]],
+    // 句三（F）：推到全曲最高点
+    [['C5', 1], ['F5', 1], ['A5', 2], ['G5', 1], ['F5', 1], ['C5', 2]],
+    // 句四（C）：收回到主音
+    [['G4', 1], ['C5', 1], ['E5', 2], ['D5', 1], ['C5', 1], ['G4', 2]],
+  ];
+  const out: { f: number; beats: number; at: number }[] = [];
+  seq.forEach((phrase, pIdx) => {
+    let cursor = pIdx * 2 * BAR;
+    for (const [name, beats] of phrase) {
+      out.push({ f: n(name), beats, at: cursor });
+      cursor += beats * BEAT;
+    }
+  });
+  return out;
+})();
+
+const LOOP_LEN = CHORDS.length * 2 * BAR;
+
+let bgmMode: BgmMode = 'lobby';
+let bgmOn = false;
+let timer: number | null = null;
+let loopStart = 0;
+let scheduledUntil = 0;
+
+function scheduleBar(from: number, to: number): void {
+  // 铺底和弦：慢起慢收的锯齿波 + 低通，像弦乐长音
+  for (let t = from; t < to; t += BAR) {
+    const idx = Math.floor(t / (2 * BAR)) % CHORDS.length;
+    const chord = CHORDS[idx];
+    for (const f of chord) {
+      tone({
+        f, d: BAR * 1.15, type: 'sawtooth', gain: 0.07, attack: BAR * 0.3, at: t, bus: 'bgm', lp: 1100,
+      });
+    }
+    // 根音低音，稳住底盘
+    tone({ f: chord[0] / 2, d: BAR * 0.95, type: 'sine', gain: 0.16, attack: 0.04, at: t, bus: 'bgm' });
+
+    if (bgmMode === 'play') {
+      // 对局只留「心跳」：每小节两下很轻的低音脉冲。
+      // 之前这里是八分音符脉冲 + 鼓点 + 踩镲，每秒响三下，
+      // 叠上三端音效就是不停的「铃铃铃」，全部砍掉。
+      for (let b = 0; b < 2; b++) {
+        const at = t + b * BEAT * 2;
+        if (at >= to) break;
+        tone({ f: 82, f2: 55, d: 0.22, type: 'sine', gain: 0.16, at, bus: 'bgm' });
+      }
+    }
+  }
+
+  // 号角动机：锯齿波 + 低通 + 颤音，接近铜管。
+  // 只在对局和结算出现；大厅只留铺底和弦，否则等人时一直有旋律在耳朵里转。
+  if (bgmMode === 'lobby') return;
+  for (const note of FANFARE) {
+    const abs = loopStart + note.at;
+    if (abs < from || abs >= to) continue;
+    const d = note.beats * BEAT * 0.92;
+    tone({
+      f: note.f, d, type: 'sawtooth', gain: 0.055, attack: 0.06, at: abs, bus: 'bgm', lp: 1400, vib: 4,
+    });
+    tone({ f: note.f / 2, d, type: 'triangle', gain: 0.035, attack: 0.08, at: abs, bus: 'bgm' });
+  }
+}
+
+function pump(): void {
+  const c = ctx;
+  if (!c || !bgmOn) return;
+  const horizon = c.currentTime + 0.6;
+  if (scheduledUntil < c.currentTime) {
+    // 掉队了（页面被挂起过）：从现在重新起一轮
+    loopStart = c.currentTime + 0.05;
+    scheduledUntil = loopStart;
+  }
+  while (scheduledUntil < horizon) {
+    const next = Math.min(horizon, scheduledUntil + BAR);
+    scheduleBar(scheduledUntil - loopStart, next - loopStart);
+    scheduledUntil = next;
+  }
+}
+
+export function startBgm(mode: BgmMode = 'lobby'): void {
+  const c = ensure();
+  if (!c) return;
+  bgmMode = mode;
+  if (bgmOn) return;
+  bgmOn = true;
+  loopStart = c.currentTime + 0.08;
+  scheduledUntil = loopStart;
+  timer = window.setInterval(pump, 180);
+  pump();
+}
+
+export function setBgmMode(mode: BgmMode): void {
+  bgmMode = mode;
+}
+
+export function stopBgm(): void {
+  bgmOn = false;
+  if (timer !== null) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+export function isBgmOn(): boolean {
+  return bgmOn;
+}
+
+export function setMuted(muted: boolean): void {
+  const c = ensure();
+  if (!c || !master) return;
+  master.gain.setTargetAtTime(muted ? 0 : 1, c.currentTime, 0.03);
+}
+
+export function isMuted(): boolean {
+  return !!master && master.gain.value < 0.5;
+}
+
+/** 调试 / 自动化测量用：暴露内部总线，方便量各路电平 */
+export function debugBuses(): { master: GainNode; bgm: GainNode; sfx: GainNode } | null {
+  if (!master || !bgmBus || !sfxBus) return null;
+  return { master, bgm: bgmBus, sfx: sfxBus };
+}
+
+/** 调试用：把模块挂到 window，自动化脚本才能在打包后拿到它 */
+if (typeof window !== 'undefined') {
+  (window as unknown as Record<string, unknown>).__audioDebug = {
+    playLocal,
+    playServer,
+    startBgm,
+    stopBgm,
+    setBgmMode,
+    debugBuses,
+  };
+}
+
+/* ───────── 全局按钮音 ─────────
+   按钮点击本身**不再发声**。两个原因：
+   1. 玩家碰任何按钮都「咚」一下，听起来就是没完没了的噪音；
+   2. 每次点击都要在主线程同步创建 4~6 个 AudioNode，低端机上会直接卡住点击响应。
+   真正需要声音的只有操作手的 6 个控件，由各控件自己调 playLocal。
+   这里保留委托只为了借用户手势把背景音乐唤醒（浏览器禁止无手势自动播放）。 */
+
+let hookInstalled = false;
+
+export function installUiSound(): void {
+  if (hookInstalled || typeof document === 'undefined') return;
+  hookInstalled = true;
+  document.addEventListener(
+    'pointerdown',
+    () => {
+      if (!bgmOn && wantBgm) startBgm(bgmMode);
+    },
+    true,
+  );
+}
+
+let wantBgm = true;
+export function setWantBgm(v: boolean): void {
+  wantBgm = v;
+  if (!v) stopBgm();
+}
+export function getWantBgm(): boolean {
+  return wantBgm;
+}

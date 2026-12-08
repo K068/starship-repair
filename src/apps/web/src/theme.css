@@ -1,0 +1,1365 @@
+/* ============================================================
+   错位视野 · 外壳设计语言（移植自 demo/index.html）
+   三端共用一套外壳参数：描边 2.5px / 圆角 22·14px / 下沉阴影 5px
+   内胆各自独立。
+   ============================================================ */
+
+:root {
+  --stroke: 2.5px;
+  --r-out: 22px;
+  --r-in: 14px;
+  --sink: 5px;
+
+  --metal: #4d5159;
+  --metal-hi: #5a5f68;
+  --metal-lo: #3c3f46;
+
+  --ink: #0c0c0e;
+  --red: #e0352b;
+  --yellow: #f2c81e;
+  --blue: #2f7fd0;
+  --green: #3fbf5f;
+
+  --paper: #ead9b8;
+  --paper-lo: #d8c39a;
+  --hl: #f2ff3a;
+
+  --press: 90ms;
+  --bg: #17181b;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  /* 消除移动端双击缩放带来的点击延迟；滑杆等拖动控件自己覆盖成 none */
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: #d9dce2;
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  overscroll-behavior: none;
+  /* 微信 / iOS 下拉回弹会把手柄带跑，禁掉 */
+  -webkit-overflow-scrolling: auto;
+}
+
+body {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 8px calc(28px + env(safe-area-inset-bottom, 0px));
+  background-image: radial-gradient(#23252a 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+#root {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+/* ---------- 角色专属色：只加在外壳描边、角标、徽章上，内胆不动 ---------- */
+[data-role='radar'] { --role: #5fb2ff; }
+[data-role='operator'] { --role: #ff8b82; }
+[data-role='manual'] { --role: var(--yellow); }
+
+/* ---------- 外壳 ---------- */
+.frame {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  min-height: calc(100dvh - 38px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 12px 18px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-out);
+  background: linear-gradient(160deg, var(--metal-hi), var(--metal) 38%, var(--metal-lo));
+  box-shadow:
+    0 var(--sink) 0 #101114,
+    inset 0 2px 0 rgba(255, 255, 255, 0.1),
+    inset 0 0 0 2px color-mix(in srgb, var(--role, #888) 42%, transparent);
+  user-select: none;
+}
+
+/* 顶部角色色条 */
+.frame::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 5px;
+  background: var(--role, #888);
+  border-radius: var(--r-out) var(--r-out) 0 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* 危急红框 / 胜利绿框 */
+.frame.crit::after,
+.frame.win::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-out);
+  pointer-events: none;
+  z-index: 6;
+}
+.frame.crit::after {
+  box-shadow: inset 0 0 0 4px var(--red), inset 0 0 46px rgba(224, 53, 43, 0.55);
+  animation: crit 1.6s ease-in-out infinite;
+}
+.frame.win::after {
+  box-shadow: inset 0 0 0 4px #4be36a, inset 0 0 46px rgba(75, 227, 106, 0.4);
+  animation: crit 0.3s steps(2) 2;
+}
+@keyframes crit { 0%, 100% { opacity: 1; } 50% { opacity: 0.62; } }
+
+.frame.shake { animation: shake 200ms linear; }
+.frame.shake2 { animation: shake2 460ms linear; }
+@keyframes shake {
+  0% { transform: translate(0, 0); }
+  20% { transform: translate(-6px, 3px); }
+  40% { transform: translate(6px, -3px); }
+  60% { transform: translate(-4px, -2px); }
+  80% { transform: translate(4px, 2px); }
+  100% { transform: translate(0, 0); }
+}
+@keyframes shake2 {
+  0% { transform: translate(0, 0) rotate(0); }
+  12% { transform: translate(-14px, 8px) rotate(-2.2deg); }
+  28% { transform: translate(13px, -9px) rotate(2.2deg); }
+  44% { transform: translate(-11px, -6px) rotate(-1.6deg); }
+  60% { transform: translate(10px, 7px) rotate(1.4deg); }
+  76% { transform: translate(-6px, 4px) rotate(-0.8deg); }
+  90% { transform: translate(4px, -2px) rotate(0.4deg); }
+  100% { transform: translate(0, 0) rotate(0); }
+}
+
+/* ---------- 螺丝 ---------- */
+.screw {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #8d9199;
+  border: var(--stroke) solid var(--ink);
+  z-index: 4;
+  pointer-events: none;
+}
+.screw::before,
+.screw::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 11px;
+  height: 2.5px;
+  background: var(--ink);
+  border-radius: 2px;
+}
+.screw::before { transform: translate(-50%, -50%) rotate(45deg); }
+.screw::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.screw.tl { left: 7px; top: 7px; }
+.screw.tr { right: 7px; top: 7px; }
+.screw.bl { left: 7px; bottom: 7px; }
+.screw.br { right: 7px; bottom: 7px; }
+
+/* ---------- 警示条（面板上下两条，三端共用） ---------- */
+.hz {
+  flex: none;
+  height: 20px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 8px;
+  background: repeating-linear-gradient(-55deg, var(--yellow) 0 14px, #17181b 14px 28px);
+  box-shadow: 0 3px 0 #15161a;
+}
+/* 顶部那条给左右两颗螺丝让位 */
+.hz.top { margin: 0 30px; }
+/* 底部那条跟在外壳最后一个元素后面（通常是「退出房间」，它自己用 margin-top:auto 压底） */
+.hz.bottom { margin-top: 8px; }
+
+/* ---------- 角色标题行（外壳内第二行，对应 demo 的 .role） ---------- */
+.roleline {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: #aeb4be;
+}
+.roleline b {
+  color: #17181b;
+  background: var(--role, #888);
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.roleline i {
+  font-style: normal;
+  font-size: 11px;
+  color: #7d838d;
+}
+
+/* ---------- 内胆通用板 ---------- */
+.plate {
+  position: relative;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-in);
+  background: linear-gradient(180deg, #545962, #44484f);
+  box-shadow: 0 var(--sink) 0 #15161a;
+  padding: 10px;
+}
+
+/* 屏幕（深色信息面） */
+.screen {
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-in);
+  background: #0d0e10;
+  box-shadow: inset 0 3px 0 rgba(0, 0, 0, 0.5);
+  padding: 10px;
+  color: #d9dce2;
+}
+
+/* 纸质（门户页规则卡用） */
+.paper {
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-in);
+  background: linear-gradient(180deg, var(--paper), var(--paper-lo));
+  box-shadow: 0 var(--sink) 0 #15161a;
+  color: #2a2419;
+  padding: 12px;
+}
+
+/* ---------- 手册（手册员 C）：双页书 + 书脊 + 楷体 + 荧光笔 ---------- */
+.bookwrap {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  overflow: hidden;
+}
+.book {
+  position: relative;
+  flex: 1;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow:
+    0 var(--sink) 0 #15161a,
+    inset 0 0 60px rgba(120, 90, 40, 0.35);
+  overflow: hidden;
+  padding: 16px 10px 52px;
+  color: #2a2018;
+  font-family: 'KaiTi', 'STKaiti', 'Kaiti SC', '华文楷体', '楷体', 'AR PL UKai CN', 'FangSong',
+    'STFangsong', serif;
+}
+/* 书脊阴影 —— 双页书的灵魂，去掉就成了一张普通卡片 */
+.book::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 26px;
+  margin-left: -13px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(90, 60, 20, 0.3) 45%,
+    rgba(60, 40, 10, 0.5) 50%,
+    rgba(90, 60, 20, 0.3) 55%,
+    transparent
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+/* 双页排版：左页 / 右页 */
+.book .spread {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 26px;
+  align-items: start;
+}
+/* 三条规则的页（泄压页）：第三条会掉到左栏第二行，右栏空一半。
+   改成三条平铺一行，图标与字号同步收紧，保证一屏放得下。 */
+.book .spread.n3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+.book .spread.n3 .rule { padding: 4px 0; gap: 4px; }
+.book .spread.n3 .rule .ico { height: 76px; }
+.book .spread.n3 .rule .sym { width: 40px; height: 37px; }
+.book .spread.n3 .rule .txt { font-size: 13px; padding: 2px 4px; }
+.book .pg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 7px;
+  text-align: center;
+  font-size: 11px;
+  color: #7b6646;
+  letter-spacing: 2px;
+  z-index: 2;
+}
+.book .note {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 26px;
+  font-size: 13px;
+  color: #b3261e;
+  text-align: center;
+  transform: rotate(-1.4deg);
+  z-index: 2;
+}
+
+.rule {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 2px;
+  color: #2a2018;
+  /* 未命中的规则压暗，命中那条才亮 —— C 一眼就知道该念哪一行 */
+  opacity: 0.42;
+  transition: opacity 0.2s;
+}
+.rule.active { opacity: 1; }
+.rule .ico { width: 100%; height: 118px; }
+.rule .ico svg { width: 100%; height: 100%; overflow: visible; }
+.rule .sym { width: 52px; height: 48px; }
+.rule .sym svg { width: 100%; height: 100%; overflow: visible; }
+.rule .txt {
+  position: relative;
+  z-index: 1;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  padding: 2px 8px;
+}
+/* 荧光笔：手册员真正要念给队友听的那一行 */
+.rule .hl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 1px;
+  height: 58%;
+  background: var(--hl);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 340ms ease;
+  z-index: 0;
+  mix-blend-mode: multiply;
+  border-radius: 2px;
+}
+.rule.active .hl { transform: scaleX(1); }
+
+/* ---------- 按钮 ---------- */
+.btn {
+  appearance: none;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 12px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 800;
+  font-family: inherit;
+  background: var(--yellow);
+  color: #17181b;
+  box-shadow: 0 var(--sink) 0 #0d0e10;
+  cursor: pointer;
+  transition:
+    transform var(--press) cubic-bezier(0.2, 1.5, 0.4, 1),
+    box-shadow var(--press) ease;
+}
+/* 按下必须瞬时：手指碰上去立刻下沉，松开才走弹性回弹。
+   移动端 :active 不可靠，所以由 JS 额外打 data-pressed（见 press.ts）。 */
+.btn:active:not(:disabled),
+.btn[data-pressed]:not(:disabled) {
+  transform: translateY(var(--sink));
+  box-shadow: 0 0 0 #0d0e10;
+  transition: none;
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn.ghost { background: #2b2e34; color: #d9dce2; }
+.btn.red { background: var(--red); color: #fff; }
+.btn.blue { background: var(--blue); color: #fff; }
+.btn.green { background: var(--green); color: #0d0e10; }
+.btn.sm { padding: 6px 11px; font-size: 12px; border-radius: 10px; }
+.btn.block { width: 100%; }
+
+/* ---------- 徽章 / 标签 ---------- */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #2b2e34;
+  color: #9aa0aa;
+  border: 1.5px solid #353940;
+  white-space: nowrap;
+}
+.tag.role {
+  background: var(--role, #888);
+  color: #17181b;
+  border-color: var(--ink);
+}
+.tag.hl { background: var(--hl); color: #17181b; border-color: var(--ink); }
+.tag.red { background: var(--red); color: #fff; border-color: var(--ink); }
+.tag.ink { background: var(--ink); color: var(--yellow); border-color: var(--yellow); }
+
+.no {
+  font: 800 15px/1 'Bahnschrift', 'DIN Alternate', 'Arial Narrow', sans-serif;
+  letter-spacing: 3px;
+  color: var(--yellow);
+}
+
+/* ---------- 进度条 ---------- */
+.bar {
+  height: 14px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 8px;
+  background: #0d0e10;
+  overflow: hidden;
+}
+.bar > i {
+  display: block;
+  height: 100%;
+  transition: width 260ms cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.bar.red > i { background: var(--red); }
+.bar.yellow > i { background: var(--yellow); }
+.bar.blue > i { background: var(--blue); }
+.bar.green > i { background: var(--green); }
+
+/* ---------- 仪表（绿/黄/红三色扇区 + 白表盘 + 指针轴 + 底座条） ---------- */
+.gauge {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 122px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 16px 16px 12px 12px;
+  background: #3f434a;
+  box-shadow: 0 var(--sink) 0 #15161a;
+  overflow: hidden;
+}
+.gauge .lbl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 6px;
+  text-align: center;
+  font-size: 10px;
+  color: #c9cdd4;
+  letter-spacing: 2px;
+  z-index: 2;
+}
+/* 数值放右上角：放表盘里会被指针轴盖住 */
+.gauge .val {
+  position: absolute;
+  right: 7px;
+  top: 5px;
+  font: 800 13px/1 'Bahnschrift', 'DIN Alternate', sans-serif;
+  color: var(--yellow);
+  z-index: 2;
+}
+.gauge svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gauge .needle {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  width: 5px;
+  height: 68px;
+  margin-left: -2.5px;
+  background: var(--red);
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  transform-origin: 50% 100%;
+  transform: rotate(-80deg);
+  transition: transform 260ms cubic-bezier(0.3, 1.4, 0.5, 1);
+  z-index: 2;
+}
+.gauge .hub {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  width: 32px;
+  height: 32px;
+  margin-left: -16px;
+  border-radius: 50%;
+  background: #23252a;
+  border: var(--stroke) solid var(--ink);
+  z-index: 3;
+}
+/* 底座白条：把指针轴托住，仪表的「落地感」全靠它 */
+.gauge .cap {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 6px;
+  height: 12px;
+  border-top: var(--stroke) solid var(--ink);
+  background: #e9e6df;
+  z-index: 1;
+}
+.gauge.crit .face { animation: facePulse 1.6s ease-in-out infinite; }
+@keyframes facePulse { 50% { fill: #ff8f86; } }
+
+/* ---------- 警报灯 ---------- */
+.lamp {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  border: var(--stroke) solid var(--ink);
+  box-shadow:
+    0 var(--sink) 0 #15161a,
+    inset -4px -6px 0 rgba(0, 0, 0, 0.28),
+    inset 4px 5px 0 rgba(255, 255, 255, 0.35);
+}
+.lamp.r { background: radial-gradient(circle at 35% 30%, #ff8b82, var(--red) 60%, #a51f17); }
+.lamp.y { background: radial-gradient(circle at 35% 30%, #fff3a0, var(--yellow) 60%, #b38e08); }
+.lamp.g { background: radial-gradient(circle at 35% 30%, #9cf5b4, var(--green) 60%, #1f7a36); }
+.lamp.on { animation: lampBlink 1.5s ease-in-out infinite; }
+/* 用 opacity 而不是 filter：filter 动画每帧都要重绘整个图层，
+   手机上很贵；opacity 只走合成，不重绘。 */
+@keyframes lampBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
+
+/* ---------- 布局工具 ---------- */
+.row { display: flex; align-items: center; gap: 8px; }
+.row.wrap { flex-wrap: wrap; }
+.row.between { justify-content: space-between; }
+.col { display: flex; flex-direction: column; gap: 8px; }
+.grow { flex: 1; min-width: 0; }
+.muted { color: #8b919b; }
+.tiny { font-size: 11px; }
+.small { font-size: 12px; }
+.strong { font-weight: 800; }
+.mono { font-family: 'Bahnschrift', 'DIN Alternate', ui-monospace, monospace; }
+.center { text-align: center; }
+.nowrap { white-space: nowrap; }
+
+/* ---------- 顶栏（外壳内的状态条） ---------- */
+.hud {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 12px;
+  background: #1f2125;
+  box-shadow: 0 var(--sink) 0 #0d0e10;
+  padding: 7px 10px;
+}
+.hud .clock {
+  margin-left: auto;
+  font: 800 20px/1 'Bahnschrift', 'DIN Alternate', sans-serif;
+  color: #d9dce2;
+}
+.hud .clock.low { color: var(--red); animation: lampBlink 1.8s ease-in-out infinite; }
+
+/* ---------- 弹幕 / 提示 ---------- */
+.feed {
+  border: var(--stroke) solid var(--ink);
+  border-radius: 10px;
+  background: #0d0e10;
+  padding: 6px 9px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.feed div:first-child { color: var(--yellow); font-weight: 700; }
+.feed div:not(:first-child) { color: #7d838d; }
+.feed div + div { margin-top: 2px; }
+
+.alert {
+  border: var(--stroke) solid var(--ink);
+  border-radius: 10px;
+  background: #3a1512;
+  color: #ffd0cc;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+  box-shadow: 0 var(--sink) 0 #15161a;
+}
+
+/* ---------- 警报牌（雷达员 A 的故障卡：深色牌 + 大符号 + 大倒计时 + 底黄条） ---------- */
+.sign {
+  position: relative;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-in);
+  background: linear-gradient(180deg, #23252a, #191a1d);
+  box-shadow: 0 var(--sink) 0 #15161a, inset 0 0 0 3px #2d3036;
+  padding: 12px 12px 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+.sign .cap {
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: #8b919b;
+}
+.sign .title {
+  font-size: 12px;
+  letter-spacing: 3px;
+  color: var(--yellow);
+  line-height: 1.25;
+  text-align: center;
+}
+.sign .sym {
+  width: 64px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.sign .sym svg { width: 100%; height: 100%; overflow: visible; }
+.sign .cd {
+  font: 800 28px/1 'Bahnschrift', 'DIN Alternate', 'Arial Narrow', sans-serif;
+  letter-spacing: 2px;
+  color: #f4f5f7;
+}
+.sign .cd.low { color: var(--red); animation: cdPulse 1.6s ease-in-out infinite; }
+@keyframes cdPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+/* 泄压步时牌内的一行状态：A 只报压力，「还差几端」交给顶部 HUD */
+.sign .vent {
+  font-size: 11px;
+  color: #c9cdd4;
+  line-height: 1.3;
+  min-height: 15px;
+  text-align: center;
+}
+.sign .vent b { color: var(--hl); }
+.sign .bar {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 10px;
+  height: 9px;
+  border-radius: 5px;
+  background: #0c0c0e;
+  border: 1.5px solid #2d3036;
+  overflow: hidden;
+}
+.sign .bar i {
+  display: block;
+  height: 100%;
+  background: var(--yellow);
+  transition: width 260ms ease;
+}
+.sign .bar i.low { background: var(--red); }
+
+/* ---------- 紧急泄压钮（平时哑光锁死，同步窗口到了才亮） ---------- */
+.emg {
+  position: relative;
+  flex: none;
+  margin: 12px 22px 4px;
+  height: 72px;
+  border-radius: 36px;
+  border: var(--stroke) solid var(--ink);
+  background: #2f3238;
+  box-shadow: 0 var(--sink) 0 #15161a;
+  opacity: 0.16;
+  pointer-events: none;
+  transform: scale(0.92);
+  transition:
+    opacity 0.2s,
+    transform 0.28s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+.emg.on {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.emg .cap {
+  position: absolute;
+  inset: 7px;
+  border-radius: 30px;
+  border: var(--stroke) solid var(--ink);
+  background: radial-gradient(circle at 30% 25%, #ff8b82, var(--red) 55%, #a51f17);
+  box-shadow:
+    0 var(--sink) 0 rgba(0, 0, 0, 0.55),
+    inset -5px -7px 0 rgba(0, 0, 0, 0.25),
+    inset 5px 6px 0 rgba(255, 255, 255, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font: 800 19px/1 'Microsoft YaHei', sans-serif;
+  color: #fff;
+  letter-spacing: 4px;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.5);
+  transition:
+    transform var(--press) cubic-bezier(0.2, 1.5, 0.4, 1),
+    box-shadow var(--press) ease;
+}
+.emg.down .cap {
+  transform: translateY(var(--sink));
+  box-shadow:
+    0 0 0 rgba(0, 0, 0, 0.55),
+    inset -3px -4px 0 rgba(0, 0, 0, 0.3),
+    inset 3px 4px 0 rgba(255, 255, 255, 0.2);
+}
+.emg::before {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 50px;
+  border: 3px solid var(--red);
+  opacity: 0;
+}
+.emg.on::before { opacity: 0.9; animation: ring 1.6s ease-in-out infinite; }
+@keyframes ring { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(1.04); opacity: 0.5; } }
+.emg .lock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -15px;
+  text-align: center;
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: #8b919b;
+}
+.emg.on .lock { color: #ff8b82; }
+.emg .lock .l1,
+.emg .lock .l2 { display: none; }
+.emg.on .lock .l0 { display: none; }
+.emg.on .lock .l1 { display: inline; }
+/* 窗口预告：半亮但仍不可按 —— 提醒玩家「手放上来」，到点由同步面板接管 */
+.emg.soon { opacity: 0.55; }
+.emg.soon .lock { color: var(--yellow); }
+.emg.soon .lock .l0 { display: none; }
+.emg.soon .lock .l2 { display: inline; }
+
+/* ---------- B 端控件：全部按 demo 原版重做（阀门板 / 立体圆钮 / 滑杆 / 线缆） ---------- */
+
+/* 捣乱鬼翻面板：整块内胆绕中心转 180°，B 看到的是上下颠倒的面板 */
+.inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transform-origin: 50% 50%;
+}
+.inner.flip {
+  transform: rotate(180deg);
+  animation: impFlip 620ms cubic-bezier(0.3, 1.4, 0.5, 1) both;
+}
+@keyframes impFlip {
+  0% { transform: rotate(0deg) scale(1); filter: brightness(1); }
+  28% { transform: rotate(96deg) scale(0.86); filter: brightness(2) saturate(1.5); }
+  62% { transform: rotate(174deg) scale(1.05); filter: brightness(1.25); }
+  100% { transform: rotate(180deg) scale(1); filter: brightness(1); }
+}
+
+.hit {
+  min-width: 72px;
+  min-height: 72px;
+  touch-action: none;
+  cursor: pointer;
+}
+.off { pointer-events: none; opacity: 0.6; }
+
+/* 阀门板（A 端只读回显 / B 端可点） */
+.leverbox {
+  position: relative;
+  height: 128px;
+  padding: 8px;
+  overflow: hidden;
+}
+.leverbox .screw.s { width: 11px; height: 11px; }
+.leverbox .screw.s::before,
+.leverbox .screw.s::after { width: 7px; }
+.leverbox .screw.s.tl { left: 5px; top: 5px; }
+.leverbox .screw.s.tr { right: 5px; top: 5px; }
+.leverbox .slot {
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  width: 24px;
+  height: 82px;
+  margin-left: -12px;
+  background: #0d0e10;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 12px;
+}
+.leverbox .cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 5px;
+  text-align: center;
+  font-size: 10px;
+  color: #c9cdd4;
+  letter-spacing: 1px;
+}
+/* 拨杆本体：knob 球 + stem 杆，up / down 只是位移量不同 */
+.lever {
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  width: 44px;
+  height: 82px;
+  margin-left: -22px;
+}
+.lever .knob {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  width: 42px;
+  height: 42px;
+  margin-left: -21px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #7fb8f5, var(--blue) 62%, #1b5796);
+  border: var(--stroke) solid var(--ink);
+  box-shadow: 0 4px 0 #15161a;
+  transition: transform 180ms cubic-bezier(0.3, 1.5, 0.5, 1);
+  z-index: 2;
+}
+.lever .stem {
+  position: absolute;
+  left: 50%;
+  top: 38px;
+  width: 14px;
+  height: 40px;
+  margin-left: -7px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, #3f8fe0, #1f5f9e);
+  border: var(--stroke) solid var(--ink);
+  transition: transform 180ms cubic-bezier(0.3, 1.5, 0.5, 1);
+  z-index: 1;
+}
+.lever.up .knob { transform: translateY(-4px); }
+.lever.up .stem { transform: translateY(-3px); }
+.lever.down .knob { transform: translateY(38px); }
+.lever.down .stem { transform: translateY(35px); }
+
+/* 立体圆钮（红紧急 / 黄耗电） */
+.bigbtn {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  flex: none;
+  border-radius: 50%;
+  border: var(--stroke) solid var(--ink);
+  background: #2f3238;
+  box-shadow: 0 var(--sink) 0 #15161a;
+}
+.bigbtn .cap {
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  border: var(--stroke) solid var(--ink);
+  box-shadow:
+    0 var(--sink) 0 rgba(0, 0, 0, 0.55),
+    inset -5px -7px 0 rgba(0, 0, 0, 0.25),
+    inset 5px 6px 0 rgba(255, 255, 255, 0.35);
+  transition:
+    transform var(--press) cubic-bezier(0.2, 1.5, 0.4, 1),
+    box-shadow var(--press) ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bigbtn.down .cap,
+.bigbtn:active .cap,
+.bigbtn[data-pressed] .cap {
+  transition: none;
+}
+.bigbtn.r .cap { background: radial-gradient(circle at 35% 28%, #ff8b82, var(--red) 58%, #a51f17); }
+.bigbtn.pw .cap { background: radial-gradient(circle at 35% 28%, #fff3a0, var(--yellow) 58%, #b38e08); }
+.bigbtn.pw .cap svg { width: 38px; height: 38px; }
+.bigbtn.down .cap {
+  transform: translateY(var(--sink));
+  box-shadow:
+    0 0 0 rgba(0, 0, 0, 0.55),
+    inset -3px -4px 0 rgba(0, 0, 0, 0.3),
+    inset 3px 4px 0 rgba(255, 255, 255, 0.25);
+}
+/* B 的红钮平时灰着（按了算误触），泄压步才亮起并闪红圈 */
+.bigbtn.r.lock { opacity: 0.5; }
+.bigbtn.r.lock .cap { filter: grayscale(0.85) brightness(0.7); }
+.bigbtn.r:not(.lock)::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 3px solid var(--red);
+  opacity: 0.9;
+  animation: ring 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* 横向滑杆 */
+.slider {
+  position: relative;
+  height: 46px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 12px;
+  background: #545962;
+  box-shadow: 0 var(--sink) 0 #15161a;
+  touch-action: none;
+}
+.slider .track {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 50%;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 8px;
+  background: #0d0e10;
+  border: var(--stroke) solid var(--ink);
+}
+.slider .handle {
+  position: absolute;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #f0594f, var(--red) 55%, #a51f17);
+  border: var(--stroke) solid var(--ink);
+  box-shadow: 0 4px 0 #15161a;
+  transition: left 90ms linear;
+}
+/* 拖动中必须零过渡：任何过渡都会让手柄永远慢手指一拍 */
+.slider.dragging .handle {
+  transition: none;
+}
+.slider.dragging .handle::after {
+  border-left-color: rgba(0, 0, 0, 0.6);
+  border-right-color: rgba(0, 0, 0, 0.6);
+}
+.slider .handle::after {
+  content: '';
+  position: absolute;
+  inset: 8px 15px;
+  border-left: 3px solid rgba(0, 0, 0, 0.4);
+  border-right: 3px solid rgba(0, 0, 0, 0.4);
+}
+.slider .tag {
+  position: absolute;
+  left: 50%;
+  bottom: -15px;
+  transform: translateX(-50%);
+  font-size: 10px;
+  color: #c9cdd4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 彩色线缆：点一下拔 / 插 */
+.cable {
+  position: relative;
+  height: 38px;
+}
+.cable svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.cable .plug {
+  position: absolute;
+  top: 2px;
+  width: 34px;
+  height: 30px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 8px;
+  background: #9a9ea6;
+  box-shadow: 0 4px 0 #15161a;
+}
+.cable .plug.l { left: 2px; }
+.cable .plug.r { right: 2px; }
+.cable .plug::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 13px;
+  height: 11px;
+  margin-top: -5.5px;
+  background: #0d0e10;
+  border-radius: 3px;
+}
+.cable .plug.l::after { right: -11px; }
+.cable .plug.r::after { left: -11px; }
+.cable .wire { transition: opacity 0.12s; }
+.cable.out .wire { opacity: 0.28; stroke-dasharray: 6 7; }
+.cable .plug.r { transition: transform 160ms cubic-bezier(0.3, 1.5, 0.5, 1); }
+.cable.out .plug.r { transform: translateX(15px) rotate(9deg); }
+.cable.pulling .plug.r { transition: none; }
+.cable.pulling { cursor: grabbing; }
+.cable .tag {
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  font-size: 10px;
+  color: #c9cdd4;
+  background: #2a2d32;
+  border: 1.5px solid var(--ink);
+  border-radius: 5px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+
+/* 误触锁定：整块面板蒙上红斜纹 */
+.lockmask {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-out);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s;
+  background: repeating-linear-gradient(
+    -55deg,
+    rgba(224, 53, 43, 0.3) 0 12px,
+    transparent 12px 24px
+  );
+  z-index: 5;
+}
+.lockmask.on { opacity: 1; }
+
+/* ---------- 泄压同步条（三端共用） ---------- */
+.vhud {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 9px;
+  background: #17181b;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 3px 0 #0d0e10;
+}
+.vhud .dots { display: flex; gap: 4px; flex: 0 0 auto; }
+.vhud .dots i {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 2px solid #3a3f47;
+  background: #23252a;
+  display: grid;
+  place-items: center;
+  font: 800 10px/1 'Bahnschrift', 'Arial Narrow', sans-serif;
+  font-style: normal;
+  color: #5a5f68;
+}
+.vhud .dots i.on { background: #4be36a; border-color: var(--ink); color: var(--ink); }
+.vhud .dots i.me { box-shadow: 0 0 0 2px var(--yellow); }
+.vhud .msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  color: #c9cdd4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vhud .msg b { color: var(--yellow); }
+.vhud .bar {
+  flex: 0 0 auto;
+  width: 62px;
+  height: 10px;
+  border-radius: 5px;
+  background: #0c0c0e;
+  border: 1.5px solid #2d3036;
+  overflow: hidden;
+  box-shadow: none;
+}
+.vhud .bar i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #3ec24a, #4be36a);
+  transition: transform 120ms linear;
+}
+.vhud.desync .bar i { background: #ff5a4f; }
+.vhud.desync .msg b { color: #ff8b82; }
+
+/* ---------- AI 捣乱鬼嘲讽 ---------- */
+.imp {
+  position: relative;
+  background: #17181b;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 12px;
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #f4f5f7;
+  box-shadow: 0 4px 0 #0d0e10;
+  transform: rotate(-1.2deg);
+}
+.imp b { color: #ff8b82; }
+.imp .who {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: #8b919b;
+  margin-bottom: 2px;
+}
+
+/* ---------- 角色选择卡（大厅） ---------- */
+.rolecard {
+  text-align: left;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #2b2e34;
+  color: #d9dce2;
+  box-shadow: 0 3px 0 #0d0e10;
+  font-family: inherit;
+  cursor: pointer;
+}
+.rolecard.mine { background: var(--yellow); color: #17181b; }
+.rolecard:disabled { cursor: default; }
+.rolecard.taken { opacity: 0.5; }
+
+/* 黑屏遮罩（手册员 C 被断电） */
+.blackout {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: var(--r-in);
+  background: rgba(8, 8, 10, 0.96);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  color: #d9dce2;
+}
+.blackout .bolt {
+  font-size: 52px;
+  line-height: 1;
+  color: var(--yellow);
+  animation: bolt 1.2s ease-in-out infinite;
+}
+@keyframes bolt { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+.blackout .t1 { font-size: 16px; letter-spacing: 4px; color: #ff8b82; }
+.blackout .t2 { font-size: 11px; color: #8b919b; line-height: 1.7; }
+.blackout .t2 b { color: #d9dce2; }
+.blackout .scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: rgba(242, 255, 58, 0.5);
+  animation: scan 1.4s linear infinite;
+}
+@keyframes scan {
+  0% { top: 0; }
+  100% { top: 100%; }
+}
+
+/* ---------- 结算 ---------- */
+.badge {
+  width: 108px;
+  height: 108px;
+  flex: none;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 900 58px/1 'Bahnschrift', 'DIN Alternate', sans-serif;
+  box-shadow: 0 var(--sink) 0 #15161a, inset 0 4px 0 rgba(255, 255, 255, 0.35);
+}
+.badge.win { background: radial-gradient(circle at 35% 30%, #fff3a0, var(--yellow) 60%, #b38e08); color: #17181b; }
+.badge.lose { background: radial-gradient(circle at 35% 30%, #ff8b82, var(--red) 60%, #a51f17); color: #fff; }
+
+.award {
+  border: var(--stroke) solid var(--ink);
+  border-radius: 12px;
+  background: #0d0e10;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.award .who { font-size: 11px; color: #8b919b; display: flex; gap: 6px; align-items: center; }
+.award .title { font-size: 15px; font-weight: 900; color: var(--yellow); }
+.award .roast { font-size: 12px; line-height: 1.55; color: #c9cdd4; }
+
+/* ---------- 弹层 ---------- */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(8, 8, 10, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal .box {
+  width: 100%;
+  max-width: 360px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-out);
+  background: linear-gradient(160deg, var(--metal-hi), var(--metal) 38%, var(--metal-lo));
+  box-shadow: 0 var(--sink) 0 #101114;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---------- 门户页 ---------- */
+.plate.sign {
+  text-align: center;
+  padding: 14px 12px 12px;
+}
+.plate.sign .kicker {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #c9cdd4;
+}
+.plate.sign h1 {
+  margin: 4px 0 0;
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: 6px;
+  color: var(--yellow);
+  text-shadow: 0 3px 0 #15161a;
+  line-height: 1.15;
+}
+.plate.sign h1 small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: #d9dce2;
+  text-shadow: none;
+}
+
+.rulebox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+.ruleitem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 2px solid #2a2419;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.5);
+  padding: 6px 8px;
+  color: #2a2419;
+}
+.ruleitem .code {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 2px solid #2a2419;
+  background: var(--role, #888);
+  color: #17181b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 900 17px/1 'Bahnschrift', 'DIN Alternate', sans-serif;
+}
+
+.lead {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #2a2419;
+}
+.lead b { color: #b3401f; }
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 8px 0;
+}
+.stepitem {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #2a2419;
+}
+.stepitem .n {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: #2a2419;
+  color: var(--paper);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+}
+.stepitem b { color: #b3401f; }
+
+.tipbox {
+  border: 2px dashed #b3401f;
+  border-radius: 10px;
+  background: rgba(224, 53, 43, 0.14);
+  padding: 7px 9px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #2a2419;
+}
+.tipbox b { color: #b3401f; }
+
+/* 弹层里的规则：白底改为纸质底 */
+.modal .paper { box-shadow: none; }
+
+/* 备案号悬挂位 */
+.beian {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 35;
+  text-align: center;
+  font-size: 10px;
+  color: #6b7079;
+  padding: 3px 0;
+  pointer-events: none;
+}
+.beian a { color: inherit; text-decoration: none; pointer-events: auto; }
+
+/* 桌面浏览器下留出外壳圆角的呼吸感 */
+@media (min-width: 520px) {
+  body { padding: 18px 12px 34px; }
+  .frame { min-height: calc(100dvh - 52px); }
+}

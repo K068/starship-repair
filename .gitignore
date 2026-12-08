@@ -10,3 +10,14 @@ coverage/
 *.tar.gz
 *.tsbuildinfo
 
+# 自动化验证脚本的临时产出
+shots/
+__pycache__/
+*.pyc
+.playwright/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+

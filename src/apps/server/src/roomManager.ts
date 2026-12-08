@@ -3,17 +3,15 @@ import {
   GAME_DURATION_SEC,
   MAX_PLAYERS,
   ROOM_ID_LENGTH,
+  WAVES,
   rotateRole,
-  type ClientActiveCrisis,
-  type ClientManualRule,
-  type ClientOperatorCalibration,
   type ClientRoomView,
+  type ControlsState,
   type Player,
   type PlayerRole,
   type PlayerStats,
   type RoomState,
 } from '@starship/shared';
-
 const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const BOT_NAME_BY_ROLE: Record<PlayerRole, string> = {
@@ -39,9 +37,19 @@ export function createInitialStats(): PlayerStats {
     correctOps: 0,
     wrongOps: 0,
     blackoutsCaused: 0,
-    syncHoldCount: 0,
-    syncDelayTotalMs: 0,
-    syncDelayAvgMs: 0,
+    vents: 0,
+    ventDelayMs: 0,
+  };
+}
+
+function initialControls(): ControlsState {
+  return {
+    leverL: 'down',
+    leverR: 'up',
+    slider: 0,
+    cableRed: true,
+    cableBlue: true,
+    cableYel: true,
   };
 }
 
@@ -123,30 +131,42 @@ export class RoomManager {
       isReady: false,
       isBot: false,
       isConnected: true,
-      isHoldingSync: false,
+      isHoldingVent: false,
       stats: createInitialStats(),
     };
 
     const room: RoomState = {
       roomId,
       phase: 'LOBBY',
-      act: 1,
-      elapsedSec: 0,
-      remainingSec: GAME_DURATION_SEC,
-      shipHealth: 100,
-      sharedPower: 100,
-      manualBlackoutUntil: null,
-      radarNoiseLevel: 0,
-      radarStabilizeCooldownUntil: null,
-      comboCount: 0,
-      overclockLevel: 0,
+      wave: 0,
+      step: 0,
+      sym: null,
+      stepDeadlineAt: 0,
+      stepDurSec: WAVES[0].dur,
+      holdUntil: 0,
+      timeLeftSec: GAME_DURATION_SEC,
+      startedAt: 0,
+      endedAt: 0,
+      pressure: 18,
+      flow: 30,
+      pressureTarget: 18,
+      flowTarget: 30,
+      controls: initialControls(),
+      emg: { radar: false, operator: false, manual: false },
+      pressTs: { radar: 0, operator: 0, manual: 0 },
+      vent: { status: 'idle', diffMs: null, progress: 0, holdingCount: 0 },
+      lockUntil: 0,
+      mistakes: 0,
+      misTouch: 0,
+      vents: 0,
+      blackouts: 0,
+      impCount: 0,
+      impBudget: 0,
+      blackoutUntil: 0,
+      blackoutBy: '',
+      page: 0,
+      imp: { until: 0, text: '', flipUntil: 0, swapUntil: 0 },
       players: [host],
-      panelControls: [],
-      manualRules: [],
-      activeCrises: [],
-      activeDisrupt: null,
-      radarAlerts: [],
-      syncWindow: null,
       actionLogs: [],
       result: null,
       createdAt: now,
@@ -205,7 +225,7 @@ export class RoomManager {
       isReady: false,
       isBot: false,
       isConnected: true,
-      isHoldingSync: false,
+      isHoldingVent: false,
       stats: createInitialStats(),
     };
 
@@ -328,7 +348,7 @@ export class RoomManager {
       isReady: true,
       isBot: true,
       isConnected: true,
-      isHoldingSync: false,
+      isHoldingVent: false,
       stats: createInitialStats(),
     };
 
@@ -390,7 +410,7 @@ export class RoomManager {
 
     player.isConnected = false;
     player.socketId = null;
-    player.isHoldingSync = false;
+    player.isHoldingVent = false;
     room.updatedAt = Date.now();
     return { room, player };
   }
@@ -402,96 +422,58 @@ export class RoomManager {
     room.updatedAt = Date.now();
   }
 
+  /**
+   * 按角色裁剪快照 —— 信息隔离全靠这一段，客户端拿到什么就画什么。
+   *   A（radar）   ：出符号 + 左右阀回显，看不到滑杆 / 线缆，也拿不到控件全量
+   *   B（operator）：出全部控件，符号永远为 null —— 必须靠嘴听
+   *   C（manual）  ：出手册页码，拿不到任何控件状态
+   */
   buildClientView(room: RoomState, viewerClientId: string, now = Date.now()): ClientRoomView {
     const viewer = room.players.find((player) => player.clientId === viewerClientId);
     if (!viewer) {
       throw new RoomError('PLAYER_NOT_FOUND', '无法为不存在的玩家构建视图');
     }
 
-    const panelControls =
-      viewer.role === 'operator'
-        ? [...room.panelControls].sort((a, b) => a.position - b.position)
-        : [];
-
-    const manualRules: ClientManualRule[] =
-      viewer.role === 'manual'
-        ? room.manualRules.map((rule) => ({
-            ruleId: rule.ruleId,
-            ruleNumber: rule.ruleNumber,
-            category: rule.category,
-            title: rule.title,
-            visualCue: rule.visualCue,
-            steps: rule.isCorrupted && rule.corruptedSteps ? rule.corruptedSteps : rule.steps,
-            condition: rule.condition,
-          }))
-        : [];
-
-    const activeCrises: ClientActiveCrisis[] =
-      viewer.role === 'radar'
-        ? room.activeCrises.map((crisis) => ({
-            crisisId: crisis.crisisId,
-            kind: crisis.kind,
-            category: crisis.category,
-            visualCue: crisis.visualCue,
-            totalSteps: crisis.steps.length,
-            currentStepIndex: crisis.currentStepIndex,
-            startedAt: crisis.startedAt,
-            deadlineAt: crisis.deadlineAt,
-            damageOnFail: crisis.damageOnFail,
-            calibration: crisis.calibration,
-          }))
-        : [];
-
-    const calCrisis =
-      viewer.role === 'operator'
-        ? room.activeCrises.find((crisis) => crisis.kind === 'calibration' && crisis.calibration)
-        : undefined;
-
-    const operatorCalibration: ClientOperatorCalibration | null =
-      calCrisis && calCrisis.calibration
-        ? {
-            crisisId: calCrisis.crisisId,
-            label: calCrisis.ruleTitle,
-            progress: calCrisis.calibration.progress,
-            inZone: calCrisis.calibration.inZone,
-            deadlineAt: calCrisis.deadlineAt,
-            damageOnFail: calCrisis.damageOnFail,
-          }
-        : null;
-
-    const visibleDisrupt =
-      room.activeDisrupt?.type === 'FAKE_MANUAL_RULE' && viewer.role !== 'radar'
-        ? null
-        : room.activeDisrupt;
-
-    const radarAlerts = viewer.role === 'radar' ? room.radarAlerts : [];
-    const isManualBlackout = room.manualBlackoutUntil !== null && now < room.manualBlackoutUntil;
+    const isRadar = viewer.role === 'radar';
+    const isOperator = viewer.role === 'operator';
+    const wave = WAVES[room.wave] ?? WAVES[0];
 
     return {
       roomId: room.roomId,
       selfClientId: viewer.clientId,
       selfRole: viewer.role,
       phase: room.phase,
-      act: room.act,
-      elapsedSec: room.elapsedSec,
-      remainingSec: room.remainingSec,
-      shipHealth: room.shipHealth,
-      sharedPower: room.sharedPower,
-      manualBlackoutUntil: room.manualBlackoutUntil,
-      isManualBlackout,
-      radarNoiseLevel: viewer.role === 'radar' ? room.radarNoiseLevel : 0,
-      radarStabilizeCooldownUntil:
-        viewer.role === 'radar' ? room.radarStabilizeCooldownUntil : null,
-      comboCount: room.comboCount,
-      overclockLevel: room.overclockLevel,
+      wave: room.wave,
+      waveTitle: wave.title,
+      step: room.step,
+      stepCount: wave.steps.length,
+      sym: isOperator ? null : room.sym,
+      stepDeadlineAt: room.stepDeadlineAt,
+      stepDurSec: room.stepDurSec,
+      holdUntil: room.holdUntil,
+      timeLeftSec: room.timeLeftSec,
+      pressure: room.pressure,
+      flow: room.flow,
+      controls: isOperator ? { ...room.controls } : null,
+      leverEcho: isRadar
+        ? { leverL: room.controls.leverL, leverR: room.controls.leverR }
+        : null,
+      emg: { ...room.emg },
+      ventArmed: room.phase === 'PLAYING' && room.sym === 'vent' && room.holdUntil === 0,
+      vent: { ...room.vent },
+      lockUntil: room.lockUntil,
+      mistakes: room.mistakes,
+      misTouch: room.misTouch,
+      vents: room.vents,
+      blackouts: room.blackouts,
+      impCount: room.impCount,
+      blackoutUntil: room.blackoutUntil,
+      blackoutBy: room.blackoutBy,
+      page: room.page,
+      imp: { ...room.imp },
+      panelFlipped: isOperator && now < room.imp.flipUntil,
+      valvesSwapped: isOperator && now < room.imp.swapUntil,
       players: room.players,
-      panelControls,
-      manualRules,
-      activeCrises,
-      operatorCalibration,
-      activeDisrupt: visibleDisrupt,
-      radarAlerts,
-      syncWindow: room.syncWindow,
       actionLogs: room.actionLogs,
       result: room.result,
       serverNow: now,
