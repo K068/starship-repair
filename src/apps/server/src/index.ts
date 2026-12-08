@@ -16,11 +16,13 @@ import {
   type PlayerRole,
   type RoomState,
   type ServerToClientEvents,
+  type VoiceTokenResultPayload,
 } from '@starship/shared';
 import { generateBattleReport } from './aiService.js';
 import { BotSimulator } from './botSimulator.js';
 import { GameEngine } from './gameEngine.js';
 import { RoomError, RoomManager } from './roomManager.js';
+import { genUserSig, toVoiceRoomId, toVoiceUserId } from './voiceToken.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,6 +34,15 @@ dotenv.config();
 const PORT = Number(process.env.PORT || 3001);
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 const GAME_TIME_SCALE = Number(process.env.GAME_TIME_SCALE || 1);
+
+/* ── 语音（TRTC）──────────────────────────────────────────────
+   没配这两个环境变量就不提供语音功能：前端拿到 enabled=false 会隐藏语音入口，
+   游戏本体完全不受影响。密钥只在服务端用，绝不下发。 */
+const TRTC_SDK_APP_ID = Number(process.env.TRTC_SDK_APP_ID || 0);
+const TRTC_SECRET_KEY = String(process.env.TRTC_SECRET_KEY || '');
+const VOICE_ENABLED = Number.isInteger(TRTC_SDK_APP_ID) && TRTC_SDK_APP_ID > 0 && TRTC_SECRET_KEY.length > 0;
+/** 凭证有效期：一局 90 秒，给 2 小时足够覆盖大厅等待 + 多局连玩 */
+const VOICE_SIG_EXPIRE_SEC = 7200;
 
 const fastify = Fastify({ logger: true });
 const roomManager = new RoomManager();
@@ -346,6 +357,49 @@ io.on('connection', (socket) => {
       gameEngine.handleOp(payload.roomId, payload.clientId, payload);
     } catch (err) {
       emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.VOICE_TOKEN, (payload) => {
+    const reply = (result: VoiceTokenResultPayload): void => {
+      socket.emit(SOCKET_EVENTS.VOICE_TOKEN_RESULT, result);
+    };
+
+    if (!VOICE_ENABLED) {
+      reply({ enabled: false, ok: false, reason: 'NOT_CONFIGURED' });
+      return;
+    }
+
+    try {
+      const roomId = String(payload?.roomId || '');
+      const room = roomManager.getRoom(roomId);
+      if (!room) {
+        reply({ enabled: true, ok: false, reason: 'ROOM_NOT_FOUND' });
+        return;
+      }
+
+      // 身份一律按 socket 反查：谁连的这个 socket 就是谁。
+      // payload 里的任何身份字段都不可信（与 GAME_OP 同一原则）。
+      const player = room.players.find((p) => p.socketId === socket.id && p.isConnected);
+      if (!player) {
+        reply({ enabled: true, ok: false, reason: 'PLAYER_NOT_FOUND' });
+        return;
+      }
+
+      const userId = toVoiceUserId(player.clientId);
+      const userSig = genUserSig(TRTC_SDK_APP_ID, TRTC_SECRET_KEY, userId, VOICE_SIG_EXPIRE_SEC);
+
+      reply({
+        enabled: true,
+        ok: true,
+        sdkAppId: TRTC_SDK_APP_ID,
+        userId,
+        userSig,
+        voiceRoomId: toVoiceRoomId(room.roomId),
+      });
+    } catch (err) {
+      fastify.log.error({ err }, 'voice token failed');
+      reply({ enabled: true, ok: false, reason: 'SIGN_FAILED' });
     }
   });
 

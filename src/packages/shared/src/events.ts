@@ -15,6 +15,9 @@ export const SOCKET_EVENTS = {
   GAME_STATE_UPDATE: 'game:state_update',
   GAME_SFX_TRIGGER: 'game:sfx_trigger',
   GAME_ERROR: 'game:error',
+  /** 语音：前端索要 TRTC 进房凭证。服务端按 socket 真实身份签发，不信 payload */
+  VOICE_TOKEN: 'voice:token',
+  VOICE_TOKEN_RESULT: 'voice:token_result',
 } as const;
 
 export type SocketEventName = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
@@ -95,6 +98,29 @@ export interface GameErrorPayload {
   message: string;
 }
 
+/** 语音凭证请求。roomId 仅用于校验，身份一律取服务端 socket 闭包 */
+export interface VoiceTokenPayload {
+  roomId: string;
+}
+
+/**
+ * 语音凭证结果。
+ * enabled=false 时前端应隐藏语音入口（服务端没配 TRTC 密钥）。
+ * reason 只在 enabled=false 或 ok=false 时有值，供前端展示或静默降级。
+ */
+export interface VoiceTokenResultPayload {
+  /** 服务端是否配置了 TRTC（没配就不提供语音功能） */
+  enabled: boolean;
+  /** 本次签发是否成功 */
+  ok: boolean;
+  reason?: string;
+  sdkAppId?: number;
+  userId?: string;
+  userSig?: string;
+  /** TRTC 数字房间号（由游戏房间号映射而来） */
+  voiceRoomId?: number;
+}
+
 export interface ClientToServerEvents {
   [SOCKET_EVENTS.ROOM_CREATE]: (payload: RoomCreatePayload) => void;
   [SOCKET_EVENTS.ROOM_JOIN]: (payload: RoomJoinPayload) => void;
@@ -105,6 +131,7 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.ROOM_START_GAME]: (payload: RoomStartGamePayload) => void;
   [SOCKET_EVENTS.ROOM_REMATCH]: (payload: RoomRematchPayload) => void;
   [SOCKET_EVENTS.GAME_OP]: (payload: GameOpPayload) => void;
+  [SOCKET_EVENTS.VOICE_TOKEN]: (payload: VoiceTokenPayload) => void;
 }
 
 export interface ServerToClientEvents {
@@ -112,4 +139,5 @@ export interface ServerToClientEvents {
   [SOCKET_EVENTS.GAME_STATE_UPDATE]: (payload: GameStateUpdatePayload) => void;
   [SOCKET_EVENTS.GAME_SFX_TRIGGER]: (payload: GameSfxTriggerPayload) => void;
   [SOCKET_EVENTS.GAME_ERROR]: (payload: GameErrorPayload) => void;
+  [SOCKET_EVENTS.VOICE_TOKEN_RESULT]: (payload: VoiceTokenResultPayload) => void;
 }

@@ -17,6 +17,8 @@ import { Lobby } from './screens/Lobby.tsx';
 import { Result } from './screens/Result.tsx';
 import { clearRoomFromURL, initScanHost, roomIdFromURL } from './scan.ts';
 import { installPressFeedback } from './press.ts';
+import { VoiceButton } from './VoiceButton.tsx';
+import { installVoiceCleanup, joinVoice, leaveVoice } from './voice.ts';
 import {
   installUiSound,
   playLocal,
@@ -70,6 +72,7 @@ export default function App() {
     void initScanHost();
     installUiSound();
     installPressFeedback();
+    installVoiceCleanup();
   }, []);
 
   /* 背景音乐跟着阶段换编曲：大厅铺底 → 对局加脉冲与鼓点 → 结算收掉 */
@@ -117,11 +120,28 @@ export default function App() {
       }
     });
 
-    socket.on('disconnect', () => setConnected(false));
+    socket.on('disconnect', () => {
+      setConnected(false);
+      // 断线后语音频道也要退，否则重连回来会挂着旧房间的音频
+      void leaveVoice();
+    });
 
     socket.on(SOCKET_EVENTS.ROOM_JOINED, ({ roomId }) => {
       sessionStorage.setItem(STORAGE_ROOM_ID, roomId);
       setErrorMsg(null);
+      // 进房后自动进语音频道。服务端没配 TRTC 时会回 enabled:false，
+      // voice.ts 保持 idle，VoiceButton 不渲染 —— 游戏本体完全不受影响。
+      socket.emit(SOCKET_EVENTS.VOICE_TOKEN, { roomId });
+    });
+
+    socket.on(SOCKET_EVENTS.VOICE_TOKEN_RESULT, (result) => {
+      if (!result.enabled || !result.ok || !result.userSig) return;
+      void joinVoice({
+        sdkAppId: result.sdkAppId!,
+        userId: result.userId!,
+        userSig: result.userSig,
+        voiceRoomId: result.voiceRoomId!,
+      });
     });
 
     // 服务端每 100ms 推一次全量状态。直接 setView 会让整棵组件树每秒重渲染 10 次，
@@ -161,9 +181,11 @@ export default function App() {
       socket.off('connect');
       socket.off('disconnect');
       socket.off(SOCKET_EVENTS.ROOM_JOINED);
+      socket.off(SOCKET_EVENTS.VOICE_TOKEN_RESULT);
       socket.off(SOCKET_EVENTS.GAME_STATE_UPDATE);
       socket.off(SOCKET_EVENTS.GAME_SFX_TRIGGER);
       socket.off(SOCKET_EVENTS.GAME_ERROR);
+      void leaveVoice();
     };
   }, [clientId]);
 
@@ -224,6 +246,7 @@ export default function App() {
     sessionStorage.removeItem(STORAGE_ROOM_ID);
     setView(null);
     setFeeds([]);
+    void leaveVoice();
     socketRef.current?.disconnect();
     socketRef.current?.connect();
   };
@@ -272,6 +295,9 @@ export default function App() {
       win={view?.phase === 'RESULT' && !!view.result?.victory}
       shake={shake}
     >
+      {/* 语音开关：服务端没配 TRTC 时组件自己返回 null，不占位 */}
+      <VoiceButton />
+
       {/* 顶栏 */}
       {view && !showPortal ? (
         <Hud

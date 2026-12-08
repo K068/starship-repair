@@ -1363,3 +1363,113 @@ body {
   body { padding: 18px 12px 34px; }
   .frame { min-height: calc(100dvh - 52px); }
 }
+
+/* ============================================================
+   语音开关（TRTC）
+   挂在 frame 右上角、顶栏下沿，绝对定位不占布局流。
+   刻意做小做扁：它不能挡住 B 端滑杆 / 线缆 / A、C 端泄压钮。
+   ============================================================ */
+.voice-dock {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.voice-dock > * { pointer-events: auto; }
+
+.voice-fab {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px 0 9px;
+  border: 2px solid var(--ink);
+  border-radius: 17px;
+  background: #2b2d32;
+  color: #c9ccd3;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 3px 0 #0d0e10;
+  cursor: pointer;
+  transition: transform var(--press) cubic-bezier(0.2, 1.5, 0.4, 1),
+    box-shadow var(--press) ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.voice-fab:active:not(:disabled),
+.voice-fab[data-pressed]:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 #0d0e10;
+  transition: none;
+}
+/* 开麦中：红色高亮，一眼看出自己正在说话 */
+.voice-fab.on {
+  background: var(--red);
+  color: #fff;
+}
+.voice-fab.off {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.voice-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+.voice-txt { white-space: nowrap; }
+
+/* 队友正在说话的计数 */
+.voice-peers {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--hl);
+  color: #17181b;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+}
+
+.voice-hint {
+  max-width: 190px;
+  padding: 5px 9px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: #1d1e22;
+  color: #e6e8ec;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
+}
+
+.voice-spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: voiceSpin 700ms linear infinite;
+}
+@keyframes voiceSpin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-spin { animation-duration: 2s; }
+}
+
+/* 窄屏只留图标，避免顶栏标签被挤掉 */
+@media (max-width: 359px) {
+  .voice-txt { display: none; }
+  .voice-fab { padding: 0 8px; }
+}
