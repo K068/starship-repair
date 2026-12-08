@@ -1,4 +1,4 @@
-import type { ClientRoomView, ControlId, PlayerRole, SfxType } from './types.js';
+import type { ActionType, ClientRoomView, PlayerRole, SfxType } from './types.js';
 
 export const SOCKET_EVENTS = {
   ROOM_CREATE: 'room:create',
@@ -9,13 +9,20 @@ export const SOCKET_EVENTS = {
   ROOM_REMOVE_BOT: 'room:remove_bot',
   ROOM_START_GAME: 'room:start_game',
   ROOM_REMATCH: 'room:rematch',
-  /** 三端统一的操作上报入口：A 的泄压钮、B 的六个控件、C 的泄压钮都走这里 */
-  GAME_OP: 'game:op',
+  ROOM_LEAVE: 'room:leave',
+  ROOM_DISMISS_BRIEFING: 'room:dismiss_briefing',
+  GAME_OPERATE_CONTROL: 'game:operate_control',
+  GAME_RADAR_DENOISE: 'game:radar_denoise',
+  GAME_RADAR_STABILIZE: 'game:radar_stabilize',
+  GAME_MANUAL_CRANK: 'game:manual_crank',
+  GAME_CALIBRATE_ADJUST: 'game:calibrate_adjust',
+  GAME_SYNC_HOLD_START: 'game:sync_hold_start',
+  GAME_SYNC_HOLD_END: 'game:sync_hold_end',
   ROOM_JOINED: 'room:joined',
+  ROOM_LEFT: 'room:left',
   GAME_STATE_UPDATE: 'game:state_update',
   GAME_SFX_TRIGGER: 'game:sfx_trigger',
   GAME_ERROR: 'game:error',
-  /** 语音：前端索要 TRTC 进房凭证。服务端按 socket 真实身份签发，不信 payload */
   VOICE_TOKEN: 'voice:token',
   VOICE_TOKEN_RESULT: 'voice:token_result',
 } as const;
@@ -54,6 +61,7 @@ export interface RoomBotPayload {
 export interface RoomStartGamePayload {
   roomId: string;
   clientId: string;
+  skipBriefing?: boolean;
 }
 
 export interface RoomRematchPayload {
@@ -62,26 +70,47 @@ export interface RoomRematchPayload {
   rotateRoles?: boolean;
 }
 
-/**
- * 操作上报。服务端从 socket 闭包取真实 role，不信 payload 里的任何身份字段。
- *   lever  —— controlId: 'leverL' | 'leverR'，value: 'up' | 'down'
- *   slider —— controlId: 'slider'，value: 0..1，action: 'commit' 表示松手提交
- *   cable  —— controlId: 'cableRed' | 'cableBlue' | 'cableYel'（拔插切换）
- *   emg    —— action: 'press' | 'release'（三端各自的泄压钮）
- *   power  —— B 的耗电开关，按一次 C 屏断电
- */
-export interface GameOpPayload {
+export interface RoomActionPayload {
   roomId: string;
   clientId: string;
-  op: 'lever' | 'slider' | 'cable' | 'emg' | 'power';
-  controlId?: ControlId;
-  value?: string | number;
-  action?: 'press' | 'release' | 'commit';
+}
+
+export interface GameOperateControlPayload {
+  roomId: string;
+  clientId: string;
+  controlId: string;
+  actionType: ActionType;
+}
+
+export interface GameRadarActionPayload {
+  roomId: string;
+  clientId: string;
+}
+
+export interface GameManualCrankPayload {
+  roomId: string;
+  clientId: string;
+}
+
+export interface GameCalibrateAdjustPayload {
+  roomId: string;
+  clientId: string;
+  delta: number;
+}
+
+export interface GameSyncHoldPayload {
+  roomId: string;
+  clientId: string;
 }
 
 export interface RoomJoinedPayload {
   roomId: string;
   playerId: string;
+}
+
+export interface RoomLeftPayload {
+  roomId: string;
+  clientId: string;
 }
 
 export interface GameStateUpdatePayload {
@@ -91,6 +120,10 @@ export interface GameStateUpdatePayload {
 export interface GameSfxTriggerPayload {
   type: SfxType;
   message?: string;
+  /** When set, only players with this role should receive the event. */
+  targetRole?: PlayerRole;
+  /** Distinct audible/visual category for a broadcast that must not expose secrets. */
+  sensitive?: boolean;
 }
 
 export interface GameErrorPayload {
@@ -98,26 +131,19 @@ export interface GameErrorPayload {
   message: string;
 }
 
-/** 语音凭证请求。roomId 仅用于校验，身份一律取服务端 socket 闭包 */
+/** Voice credential request. roomId is only validated; identity comes from the server-side socket binding. */
 export interface VoiceTokenPayload {
   roomId: string;
 }
 
-/**
- * 语音凭证结果。
- * enabled=false 时前端应隐藏语音入口（服务端没配 TRTC 密钥）。
- * reason 只在 enabled=false 或 ok=false 时有值，供前端展示或静默降级。
- */
+/** Voice credential result. enabled=false means the server has no voice configuration. */
 export interface VoiceTokenResultPayload {
-  /** 服务端是否配置了 TRTC（没配就不提供语音功能） */
   enabled: boolean;
-  /** 本次签发是否成功 */
   ok: boolean;
   reason?: string;
   sdkAppId?: number;
   userId?: string;
   userSig?: string;
-  /** TRTC 数字房间号（由游戏房间号映射而来） */
   voiceRoomId?: number;
 }
 
@@ -130,12 +156,21 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.ROOM_REMOVE_BOT]: (payload: RoomBotPayload) => void;
   [SOCKET_EVENTS.ROOM_START_GAME]: (payload: RoomStartGamePayload) => void;
   [SOCKET_EVENTS.ROOM_REMATCH]: (payload: RoomRematchPayload) => void;
-  [SOCKET_EVENTS.GAME_OP]: (payload: GameOpPayload) => void;
+  [SOCKET_EVENTS.ROOM_LEAVE]: (payload: RoomActionPayload) => void;
+  [SOCKET_EVENTS.ROOM_DISMISS_BRIEFING]: (payload: RoomActionPayload) => void;
+  [SOCKET_EVENTS.GAME_OPERATE_CONTROL]: (payload: GameOperateControlPayload) => void;
+  [SOCKET_EVENTS.GAME_RADAR_DENOISE]: (payload: GameRadarActionPayload) => void;
+  [SOCKET_EVENTS.GAME_RADAR_STABILIZE]: (payload: GameRadarActionPayload) => void;
+  [SOCKET_EVENTS.GAME_MANUAL_CRANK]: (payload: GameManualCrankPayload) => void;
+  [SOCKET_EVENTS.GAME_CALIBRATE_ADJUST]: (payload: GameCalibrateAdjustPayload) => void;
+  [SOCKET_EVENTS.GAME_SYNC_HOLD_START]: (payload: GameSyncHoldPayload) => void;
+  [SOCKET_EVENTS.GAME_SYNC_HOLD_END]: (payload: GameSyncHoldPayload) => void;
   [SOCKET_EVENTS.VOICE_TOKEN]: (payload: VoiceTokenPayload) => void;
 }
 
 export interface ServerToClientEvents {
   [SOCKET_EVENTS.ROOM_JOINED]: (payload: RoomJoinedPayload) => void;
+  [SOCKET_EVENTS.ROOM_LEFT]: (payload: RoomLeftPayload) => void;
   [SOCKET_EVENTS.GAME_STATE_UPDATE]: (payload: GameStateUpdatePayload) => void;
   [SOCKET_EVENTS.GAME_SFX_TRIGGER]: (payload: GameSfxTriggerPayload) => void;
   [SOCKET_EVENTS.GAME_ERROR]: (payload: GameErrorPayload) => void;

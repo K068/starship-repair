@@ -7,13 +7,19 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sim": "tsx src/testSimulation.ts",
+    "test:p0": "tsx src/testP0.ts",
+    "test:r3": "tsx src/testRound3.ts",
+    "test:p3": "tsx src/testP3.ts",
+    "test": "pnpm test:p0 && pnpm sim && pnpm test:r3 && pnpm test:p3"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
     "@starship/shared": "workspace:*",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.0",
+    "openai": "^4.85.0",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {

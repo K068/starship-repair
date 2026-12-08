@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict';
+import {
+  ALL_ROLES,
+  BRIEFING_DURATION_MS,
+  GAME_DURATION_SEC,
+  MAX_OVERCLOCK_LEVEL,
+  OPERATION_FEEDBACK_DURATION_MS,
+  STATE_BROADCAST_INTERVAL_MS,
+  rotateRole,
+  type ActiveCrisis,
+  type PlayerRole,
+  type Player,
+  type RoomState,
+} from '@starship/shared';
+import { computeRatingForRoom, GameEngine } from './gameEngine.js';
+import { createInitialStats, RoomError, RoomManager } from './roomManager.js';
+import { evaluateRuleCondition, generateMatchData } from './ruleGenerator.js';
+
+function makeRoom(phase: RoomState['phase'] = 'PLAYING'): RoomState {
+  const manager = new RoomManager();
+  const { room } = manager.createRoom('a', 'A', 's-a', 'radar');
+  manager.joinRoom(room.roomId, 'b', 'B', 's-b', 'operator');
+  manager.joinRoom(room.roomId, 'c', 'C', 's-c', 'manual');
+  room.phase = phase;
+  return room;
+}
+
+function makeConditionalCrisis(
+  room: RoomState,
+  branch: 'primary' | 'alternate',
+  now = 1000,
+): ActiveCrisis {
+  const { panelControls, manualRules } = generateMatchData();
+  room.panelControls = panelControls;
+  room.manualRules = manualRules;
+  const rule = manualRules.find((item) => item.condition);
+  assert.ok(rule?.condition);
+  const condition = rule.condition;
+  const matches = evaluateRuleCondition(condition.type, {
+    shipHealth: room.shipHealth,
+    sharedPower: room.sharedPower,
+    panelControls,
+  });
+  const selected = branch === 'primary' ? matches : !matches;
+  return {
+    crisisId: 'crisis_test',
+    callSign: 'ALPHA' as const,
+    kind: 'sequence',
+    ruleId: rule.ruleId,
+    ruleNumber: rule.ruleNumber,
+    ruleTitle: rule.title,
+    category: rule.category,
+    visualCue: rule.visualCue,
+    steps: selected ? rule.steps : condition.altSteps,
+    currentStepIndex: 0,
+    startedAt: now,
+    deadlineAt: now + 10000,
+    damageOnFail: 20,
+    branch: {
+      type: condition.type,
+      description: condition.description,
+      branch,
+      label: `锁定 ${branch}`,
+      evaluatedAt: now,
+      snapshot: {
+        shipHealth: room.shipHealth,
+        sharedPower: room.sharedPower,
+        redInTopRow: panelControls.some((c) => c.position < 4 && c.color === 'red'),
+      },
+    },
+  };
+}
+
+function testFrozenBranchProjection(): void {
+  for (let seed = 0; seed < 30; seed += 1) {
+    const room = makeRoom();
+    const crisis = makeConditionalCrisis(room, seed % 2 === 0 ? 'primary' : 'alternate');
+    room.activeCrises = [crisis];
+    const manager = new RoomManager();
+    // buildClientView is stateless with respect to the manager's own room map.
+    const radarView = manager.buildClientView(room, 'a');
+    const manualView = manager.buildClientView(room, 'c');
+    const activeRule = manualView.manualRules.find((rule) => rule.ruleId === crisis.ruleId);
+    assert.ok(activeRule);
+    assert.equal(radarView.activeCrises[0].branch?.branch, crisis.branch?.branch);
+    assert.equal(activeRule.activeBranch?.branch, crisis.branch?.branch);
+    assert.equal('steps' in radarView.activeCrises[0], false, 'Radar view omits solution steps');
+
+    // Simulate HUD values changing after spawn; the frozen branch must not move.
+    room.shipHealth = room.shipHealth > 60 ? 20 : 100;
+    room.sharedPower = room.sharedPower >= 60 ? 10 : 100;
+    const after = manager.buildClientView(room, 'c');
+    const afterRule = after.manualRules.find((rule) => rule.ruleId === crisis.ruleId);
+    assert.equal(afterRule?.activeBranch?.branch, crisis.branch?.branch);
+    assert.equal(
+      afterRule?.activeBranch?.snapshot.shipHealth,
+      crisis.branch?.snapshot.shipHealth,
+    );
+  }
+  console.log('[p0] Frozen condition branch projection passed (30 generated matches)');
+}
+
+function testBotHandbookIsolation(): void {
+  const room = makeRoom();
+  const crisis = makeConditionalCrisis(room, 'alternate');
+  room.activeCrises = [crisis];
+  room.actionLogs = [
+    {
+      id: 'secret',
+      timestamp: 1,
+      elapsedSec: 62,
+      type: 'DISRUPT_TRIGGERED',
+      detail: 'AI 已篡改 CORE-01 手册，仅雷达端收到绝密警告',
+    },
+  ];
+  const manager = new RoomManager();
+  const radarView = manager.buildClientView(room, 'a');
+  const operatorView = manager.buildClientView(room, 'b');
+  const manualView = manager.buildClientView(room, 'c');
+  assert.equal(radarView.actionLogs.length, 1);
+  assert.equal(operatorView.actionLogs.length, 1);
+  assert.equal(manualView.actionLogs.length, 0);
+  assert.ok(
+    !operatorView.actionLogs.some((log) => log.detail.includes('绝密')),
+    'Operator must never receive the exact true-step secret via logs',
+  );
+  assert.ok(
+    !manualView.actionLogs.some((log) => log.detail.includes('CORE-01')),
+    'Manual must never receive the corrupted rule identity via logs',
+  );
+  console.log('[p0] Bot handbook role isolation passed');
+}
+
+function testBriefingAndRatingBoundaries(): void {
+  assert.equal(BRIEFING_DURATION_MS, 3000);
+  assert.equal(MAX_OVERCLOCK_LEVEL, 3);
+  const room = makeRoom('BRIEFING');
+  room.briefingEndsAt = Date.now() + BRIEFING_DURATION_MS;
+  assert.equal(room.activeCrises.length, 0, 'Briefing starts without a crisis');
+  assert.equal(room.elapsedSec, 0, 'Briefing does not consume the 120s match clock');
+  assert.equal(room.remainingSec, GAME_DURATION_SEC);
+
+  room.phase = 'RESULT';
+  room.shipHealth = 100;
+  room.elapsedSec = 100;
+  for (const player of room.players) {
+    player.stats = { ...createInitialStats(), syncHoldCount: 3, syncDelayAvgMs: 100 };
+  }
+  assert.equal(
+    computeRatingForRoom(room, true),
+    'A',
+    'A/C contributions are required for a flawless S',
+  );
+  room.players.find((p) => p.role === 'radar')!.stats.radarAnnouncements = 1;
+  room.players.find((p) => p.role === 'manual')!.stats.manualLookups = 1;
+  assert.equal(computeRatingForRoom(room, true), 'S');
+  room.players[1].stats.wrongOps = 1;
+  assert.notEqual(computeRatingForRoom(room, true), 'S', 'One wrong op cannot earn S');
+  assert.equal(computeRatingForRoom(room, false), 'F');
+  console.log('[p0] Briefing and rating boundaries passed');
+}
+
+function testSocketBindingAuthorization(): void {
+  const manager = new RoomManager();
+  const { room } = manager.createRoom('host', 'Host', 's-host', 'radar');
+  assert.deepEqual(manager.getSocketBinding('s-host'), {
+    roomId: room.roomId,
+    clientId: 'host',
+  });
+  assert.equal(manager.getSocketBinding('s-impostor'), undefined);
+  room.phase = 'PLAYING';
+  assert.throws(
+    () => manager.leaveRoom(room.roomId, 'host'),
+    (err: unknown) => err instanceof RoomError && err.code === 'INVALID_PHASE',
+  );
+  console.log('[p0] Socket binding and in-game leave guard passed');
+}
+
+const BOT_LABEL_BY_ROLE: Record<PlayerRole, string> = {
+  radar: 'AI-雷达鸭',
+  operator: 'AI-电工侠',
+  manual: 'AI-手册君',
+};
+
+function testClientClockConsistency(): void {
+  const manager = new RoomManager();
+  const { room } = manager.createRoom('host', 'Host', 's-host', 'radar');
+  const now = Date.now() - 5000;
+  const view = manager.buildClientView(room, 'host', now, 4);
+  assert.equal(view.serverNow, now);
+  assert.equal(view.serverSentAt, now);
+  assert.equal(view.serverTimeScale, 4);
+  console.log('[p0] Client clock fields share one server-clock sample passed');
+}
+
+function testP1FeedbackAndCallSigns(): void {
+  const manager = new RoomManager();
+  const sfx: string[] = [];
+  const clock = { now: 0 };
+  const engine = new GameEngine(
+    manager,
+    {
+      onStateChanged: (_room, simNow) => {
+        clock.now = simNow;
+      },
+      onSfxTrigger: (_roomId, payload) => {
+        if (payload.message) sfx.push(payload.message);
+      },
+    },
+    { timeScale: 12 },
+  );
+  const { room } = manager.createRoom('a', 'A', 's-a', 'radar');
+  manager.joinRoom(room.roomId, 'b', 'B', 's-b');
+  manager.joinRoom(room.roomId, 'c', 'C', 's-c');
+  for (const [clientId, role] of [
+    ['a', 'radar'],
+    ['b', 'operator'],
+    ['c', 'manual'],
+  ] as const) {
+    const player = room.players.find((item) => item.clientId === clientId)!;
+    const occupant = room.players.find(
+      (item) => item.clientId !== clientId && item.role === role,
+    );
+    if (occupant) {
+      occupant.role = player.role;
+      player.role = role;
+    } else {
+      player.role = role;
+    }
+  }
+  room.players[1].isReady = true;
+  room.players[2].isReady = true;
+  room.players[0].isReady = true;
+  engine.startGame(room.roomId, 'a', true);
+  assert.equal(room.panelLayoutVersion, 1);
+  assert.equal(room.activeCrises[0].callSign, 'ALPHA');
+  assert.ok(room.players.find((p) => p.role === 'radar')!.stats.radarAnnouncements >= 1);
+
+  const crisis = room.activeCrises[0];
+  const radarView = manager.buildClientView(room, 'a', clock.now);
+  const manualView = manager.buildClientView(room, 'c', clock.now);
+  assert.equal(radarView.activeCrises[0]?.callSign, 'ALPHA');
+  assert.equal(radarView.activeCrises[0]?.isPriority, false);
+  assert.equal(radarView.lastOperationFeedback, null);
+  assert.equal(manualView.manualRules.some((rule) => rule.activeFaults.length > 0), true);
+
+  const step = crisis.steps[0];
+  engine.handleOperateControl(room.roomId, 'b', step.controlId, step.actionType);
+  assert.equal(room.lastOperationFeedback?.correct, true);
+  assert.equal(room.lastOperationFeedback?.callSign, 'ALPHA');
+  assert.ok(room.players.find((p) => p.role === 'manual')!.stats.manualLookups >= 1);
+  assert.ok(sfx.some((message) => message.includes('ALPHA')));
+  const operatorView = manager.buildClientView(room, 'b', clock.now);
+  assert.equal(operatorView.lastOperationFeedback?.callSign, 'ALPHA');
+  assert.equal(operatorView.lastOperationFeedback?.correct, true);
+  assert.equal(operatorView.panelLayoutVersion, 1);
+  assert.equal(
+    STATE_BROADCAST_INTERVAL_MS,
+    500,
+    'Client stale threshold must account for the authoritative broadcast interval',
+  );
+  assert.equal(
+    OPERATION_FEEDBACK_DURATION_MS,
+    1000,
+    'Transient B-side feedback must have a bounded simulated lifetime',
+  );
+  const alpha: ActiveCrisis = { ...crisis, currentStepIndex: 0 };
+  const bravo: ActiveCrisis = {
+    ...crisis,
+    crisisId: 'crisis_bravo',
+    callSign: 'BRAVO',
+    currentStepIndex: 0,
+    deadlineAt: crisis.deadlineAt - 1000,
+  };
+  room.activeCrises = [alpha, bravo];
+  const dualRadarView = manager.buildClientView(room, 'a', clock.now);
+  assert.equal(dualRadarView.activeCrises[0]?.isPriority, false);
+  assert.equal(dualRadarView.activeCrises[1]?.callSign, 'BRAVO');
+  assert.equal(dualRadarView.activeCrises[1]?.isPriority, true);
+  const urgentFault = manager
+    .buildClientView(room, 'c', clock.now)
+    .manualRules.flatMap((rule) => rule.activeFaults)
+    .find((fault) => fault.crisisId === 'crisis_bravo');
+  assert.equal(urgentFault?.deadlineAt, bravo.deadlineAt);
+  engine.stopAll();
+  console.log('[p0] P1 call signs, feedback and role contributions passed');
+}
+
+function testBotNamesFollowRotatedRoles(): void {
+  const manager = new RoomManager();
+  const { room } = manager.createRoom('host', 'Host', 's-host', 'radar');
+  manager.addBot(room.roomId, 'host');
+  manager.addBot(room.roomId, 'host');
+  const initial: Array<Pick<Player, 'role' | 'name' | 'isBot'>> = room.players.map(
+    (player) => ({
+      role: player.role,
+      name: player.name,
+      isBot: player.isBot,
+    }),
+  );
+
+  manager.rotateRoles(room);
+  assert.deepEqual(
+    new Set(room.players.map((player) => player.role)),
+    new Set(ALL_ROLES),
+    'Rotation must keep exactly one player per role',
+  );
+  for (const [index, player] of room.players.entries()) {
+    assert.equal(player.role, rotateRole(initial[index].role));
+    if (player.isBot) {
+      assert.equal(player.name, BOT_LABEL_BY_ROLE[player.role]);
+      assert.notEqual(player.name, initial[index].name, 'Bot labels must follow their new role');
+    } else {
+      assert.equal(player.name, initial[index].name, 'Human names must not change');
+    }
+  }
+  console.log('[p0] Bot labels follow rematch role rotation passed');
+}
+
+testFrozenBranchProjection();
+testBotHandbookIsolation();
+testBriefingAndRatingBoundaries();
+testSocketBindingAuthorization();
+testClientClockConsistency();
+testP1FeedbackAndCallSigns();
+testBotNamesFollowRotatedRoles();
+console.log('ALL P0 UNIT TESTS PASSED');

@@ -28,12 +28,13 @@ export function Portal({ view, connected, onEnterLobby, onJoinByCode }: Props) {
         <div className="kicker">3 人非对称信息协同抢修派对游戏</div>
         <h1>
           错位视野
-          <small>星际破船抢修队</small>
+          <small>星际破船抢修队 · 曲速点火篇</small>
         </h1>
         <div className="row" style={{ justifyContent: 'center', gap: 6, marginTop: 6 }}>
           <span className="tag hl">{GAME_DURATION_SEC} 秒</span>
           <span className="tag">3 人同局</span>
           <span className="tag">3 端界面</span>
+          <span className="tag">四幕剧情</span>
         </div>
       </div>
 

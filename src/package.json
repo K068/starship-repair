@@ -7,7 +7,8 @@
     "dev:web": "pnpm --filter web dev",
     "dev": "pnpm build:shared && pnpm --parallel --filter server --filter web dev",
     "build": "pnpm build:shared && pnpm --filter server build && pnpm --filter web build",
-    "start": "node apps/server/dist/index.js",
-    "typecheck": "pnpm build:shared && pnpm --filter server typecheck && pnpm --filter web typecheck"
+    "typecheck": "pnpm build:shared && pnpm --filter server typecheck && pnpm --filter web typecheck",
+    "test": "pnpm build:shared && pnpm --filter server test",
+    "test:all": "pnpm typecheck && pnpm test && pnpm build"
   }
 }

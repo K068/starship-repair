@@ -3,15 +3,18 @@ import {
   GAME_DURATION_SEC,
   MAX_PLAYERS,
   ROOM_ID_LENGTH,
-  WAVES,
   rotateRole,
+  type ActionLog,
+  type ClientActiveCrisis,
+  type ClientManualRule,
+  type ClientOperatorCalibration,
   type ClientRoomView,
-  type ControlsState,
   type Player,
   type PlayerRole,
   type PlayerStats,
   type RoomState,
 } from '@starship/shared';
+
 const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const BOT_NAME_BY_ROLE: Record<PlayerRole, string> = {
@@ -37,19 +40,17 @@ export function createInitialStats(): PlayerStats {
     correctOps: 0,
     wrongOps: 0,
     blackoutsCaused: 0,
-    vents: 0,
-    ventDelayMs: 0,
-  };
-}
-
-function initialControls(): ControlsState {
-  return {
-    leverL: 'down',
-    leverR: 'up',
-    slider: 0,
-    cableRed: true,
-    cableBlue: true,
-    cableYel: true,
+    syncHoldCount: 0,
+    syncDelayTotalMs: 0,
+    syncDelayAvgMs: 0,
+    crisisTimeouts: 0,
+    successfulSyncs: 0,
+    missedSyncs: 0,
+    radarAnnouncements: 0,
+    radarDenoise: 0,
+    radarStabilize: 0,
+    manualLookups: 0,
+    manualCranks: 0,
   };
 }
 
@@ -131,42 +132,35 @@ export class RoomManager {
       isReady: false,
       isBot: false,
       isConnected: true,
-      isHoldingVent: false,
+      isHoldingSync: false,
       stats: createInitialStats(),
     };
 
     const room: RoomState = {
       roomId,
       phase: 'LOBBY',
-      wave: 0,
-      step: 0,
-      sym: null,
-      stepDeadlineAt: 0,
-      stepDurSec: WAVES[0].dur,
-      holdUntil: 0,
-      timeLeftSec: GAME_DURATION_SEC,
-      startedAt: 0,
-      endedAt: 0,
-      pressure: 18,
-      flow: 30,
-      pressureTarget: 18,
-      flowTarget: 30,
-      controls: initialControls(),
-      emg: { radar: false, operator: false, manual: false },
-      pressTs: { radar: 0, operator: 0, manual: 0 },
-      vent: { status: 'idle', diffMs: null, progress: 0, holdingCount: 0 },
-      lockUntil: 0,
-      mistakes: 0,
-      misTouch: 0,
-      vents: 0,
-      blackouts: 0,
-      impCount: 0,
-      impBudget: 0,
-      blackoutUntil: 0,
-      blackoutBy: '',
-      page: 0,
-      imp: { until: 0, text: '', flipUntil: 0, swapUntil: 0 },
+      act: 1,
+      elapsedSec: 0,
+      remainingSec: GAME_DURATION_SEC,
+      panelLayoutVersion: 1,
+      lastOperationFeedback: null,
+      shipHealth: 100,
+      sharedPower: 100,
+      manualBlackoutUntil: null,
+      radarNoiseLevel: 0,
+      radarStabilizeCooldownUntil: null,
+      comboCount: 0,
+      overclockLevel: 0,
+      briefingEndsAt: null,
+      briefingDismissedBy: [],
+      stateVersion: 1,
       players: [host],
+      panelControls: [],
+      manualRules: [],
+      activeCrises: [],
+      activeDisrupt: null,
+      radarAlerts: [],
+      syncWindow: null,
       actionLogs: [],
       result: null,
       createdAt: now,
@@ -225,7 +219,7 @@ export class RoomManager {
       isReady: false,
       isBot: false,
       isConnected: true,
-      isHoldingVent: false,
+      isHoldingSync: false,
       stats: createInitialStats(),
     };
 
@@ -292,6 +286,7 @@ export class RoomManager {
     }
 
     if (player.role === resolvedRole) {
+      room.updatedAt = Date.now();
       return room;
     }
 
@@ -348,7 +343,7 @@ export class RoomManager {
       isReady: true,
       isBot: true,
       isConnected: true,
-      isHoldingVent: false,
+      isHoldingSync: false,
       stats: createInitialStats(),
     };
 
@@ -391,6 +386,79 @@ export class RoomManager {
     return { room, removedBot };
   }
 
+  bumpStateVersion(room: RoomState): void {
+    room.stateVersion += 1;
+  }
+
+  getSocketBinding(socketId: string): { roomId: string; clientId: string } | undefined {
+    return this.socketToPlayer.get(socketId);
+  }
+
+  leaveRoom(
+    roomId: string,
+    clientId: string,
+  ): { room: RoomState | null; player: Player; wasHost: boolean } {
+    const normalizedRoomId = roomId.trim().toUpperCase();
+    const room = this.rooms.get(normalizedRoomId);
+    if (!room) {
+      throw new RoomError('ROOM_NOT_FOUND', `房间 ${normalizedRoomId} 不存在`);
+    }
+    if (room.phase === 'PLAYING' || room.phase === 'SYNC_RELEASE' || room.phase === 'BRIEFING') {
+      throw new RoomError('INVALID_PHASE', '对局进行中无法主动离房，请等待结算');
+    }
+
+    const index = room.players.findIndex((item) => item.clientId === clientId);
+    if (index === -1) {
+      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+    }
+
+    const [player] = room.players.splice(index, 1);
+    if (player.socketId) {
+      this.socketToPlayer.delete(player.socketId);
+    }
+    for (let i = room.players.length - 1; i >= 0; i -= 1) {
+      const remaining = room.players[i];
+      if (remaining.isBot) {
+        room.players.splice(i, 1);
+        if (remaining.socketId) {
+          this.socketToPlayer.delete(remaining.socketId);
+        }
+      }
+    }
+    if (room.players.length > 0 && !room.players.some((item) => item.isHost)) {
+      room.players[0].isHost = true;
+    }
+
+    if (room.players.length === 0) {
+      this.rooms.delete(room.roomId);
+      room.updatedAt = Date.now();
+      this.bumpStateVersion(room);
+      return { room: null, player, wasHost: player.isHost };
+    }
+
+    room.updatedAt = Date.now();
+    this.bumpStateVersion(room);
+    return { room, player, wasHost: player.isHost };
+  }
+
+  dismissBriefing(roomId: string, clientId: string, room?: RoomState): RoomState {
+    const resolvedRoom = room ?? this.rooms.get(roomId.trim().toUpperCase());
+    if (!resolvedRoom) {
+      throw new RoomError('ROOM_NOT_FOUND', `房间 ${roomId.trim().toUpperCase()} 不存在`);
+    }
+    if (resolvedRoom.phase !== 'BRIEFING') {
+      throw new RoomError('INVALID_PHASE', '当前不在赛前简报阶段');
+    }
+    if (!resolvedRoom.players.some((item) => item.clientId === clientId)) {
+      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+    }
+    if (!resolvedRoom.briefingDismissedBy.includes(clientId)) {
+      resolvedRoom.briefingDismissedBy.push(clientId);
+    }
+    resolvedRoom.updatedAt = Date.now();
+    return resolvedRoom;
+  }
+
   handleDisconnect(socketId: string): { room: RoomState; player: Player } | null {
     const mapping = this.socketToPlayer.get(socketId);
     if (!mapping) {
@@ -410,7 +478,7 @@ export class RoomManager {
 
     player.isConnected = false;
     player.socketId = null;
-    player.isHoldingVent = false;
+    player.isHoldingSync = false;
     room.updatedAt = Date.now();
     return { room, player };
   }
@@ -418,65 +486,223 @@ export class RoomManager {
   rotateRoles(room: RoomState): void {
     for (const player of room.players) {
       player.role = rotateRole(player.role);
+      if (player.isBot) {
+        player.name = BOT_NAME_BY_ROLE[player.role];
+      }
     }
     room.updatedAt = Date.now();
   }
 
-  /**
-   * 按角色裁剪快照 —— 信息隔离全靠这一段，客户端拿到什么就画什么。
-   *   A（radar）   ：出符号 + 左右阀回显，看不到滑杆 / 线缆，也拿不到控件全量
-   *   B（operator）：出全部控件，符号永远为 null —— 必须靠嘴听
-   *   C（manual）  ：出手册页码，拿不到任何控件状态
-   */
-  buildClientView(room: RoomState, viewerClientId: string, now = Date.now()): ClientRoomView {
+  buildClientView(
+    room: RoomState,
+    viewerClientId: string,
+    now = Date.now(),
+    serverTimeScale = 1,
+  ): ClientRoomView {
     const viewer = room.players.find((player) => player.clientId === viewerClientId);
     if (!viewer) {
       throw new RoomError('PLAYER_NOT_FOUND', '无法为不存在的玩家构建视图');
     }
 
-    const isRadar = viewer.role === 'radar';
-    const isOperator = viewer.role === 'operator';
-    const wave = WAVES[room.wave] ?? WAVES[0];
+    const panelControls =
+      viewer.role === 'operator'
+        ? room.panelControls
+            .map((control) => ({ ...control }))
+            .sort((a, b) => a.position - b.position)
+        : [];
+
+    const activeBranches = new Map(
+      room.activeCrises
+        .filter((crisis) => crisis.kind === 'sequence' && crisis.branch)
+        .map((crisis) => [crisis.ruleId, { ...crisis.branch! }]),
+    );
+    const manualRules: ClientManualRule[] =
+      viewer.role === 'manual'
+        ? room.manualRules.map((rule) => {
+            const faults = room.activeCrises.filter((crisis) => crisis.ruleId === rule.ruleId);
+            return {
+              ruleId: rule.ruleId,
+              ruleNumber: rule.ruleNumber,
+              category: rule.category,
+              title: rule.title,
+              visualCue: rule.visualCue,
+              steps: rule.isCorrupted && rule.corruptedSteps
+                ? [...rule.corruptedSteps]
+                : [...rule.steps],
+              condition: rule.condition
+                ? {
+                    ...rule.condition,
+                    altSteps: [...rule.condition.altSteps],
+                  }
+                : undefined,
+              activeBranch: activeBranches.get(rule.ruleId),
+              activeFaults: faults.map((crisis) => ({
+                crisisId: crisis.crisisId,
+                callSign: crisis.callSign,
+                currentStepIndex: crisis.currentStepIndex,
+                totalSteps: crisis.steps.length,
+                deadlineAt: crisis.deadlineAt,
+              })),
+            };
+          })
+        : [];
+
+    const earliestCrisis = room.activeCrises.length
+      ? room.activeCrises.reduce((earliest, crisis) =>
+          crisis.deadlineAt < earliest.deadlineAt ? crisis : earliest,
+        )
+      : null;
+    const activeCrises: ClientActiveCrisis[] =
+      viewer.role === 'radar'
+        ? room.activeCrises.map((crisis) => ({
+            crisisId: crisis.crisisId,
+            callSign: crisis.callSign,
+            kind: crisis.kind,
+            category: crisis.category,
+            visualCue: crisis.visualCue,
+            totalSteps: crisis.steps.length,
+            currentStepIndex: crisis.currentStepIndex,
+            startedAt: crisis.startedAt,
+            deadlineAt: crisis.deadlineAt,
+            damageOnFail: crisis.damageOnFail,
+            isPriority:
+              room.activeCrises.length > 1 &&
+              earliestCrisis?.crisisId === crisis.crisisId,
+            branch: crisis.branch ? { ...crisis.branch } : undefined,
+            calibration: crisis.calibration ? { ...crisis.calibration } : undefined,
+          }))
+        : [];
+
+    const calCrisis =
+      viewer.role === 'operator'
+        ? room.activeCrises.find((crisis) => crisis.kind === 'calibration' && crisis.calibration)
+        : undefined;
+
+    const operatorCalibration: ClientOperatorCalibration | null =
+      calCrisis && calCrisis.calibration
+        ? {
+            crisisId: calCrisis.crisisId,
+            callSign: calCrisis.callSign,
+            label: calCrisis.ruleTitle,
+            progress: calCrisis.calibration.progress,
+            inZone: calCrisis.calibration.inZone,
+            deadlineAt: calCrisis.deadlineAt,
+            damageOnFail: calCrisis.damageOnFail,
+          }
+        : null;
+
+    const visibleDisrupt =
+      room.activeDisrupt?.type === 'FAKE_MANUAL_RULE'
+        ? viewer.role === 'radar'
+          ? { ...room.activeDisrupt }
+          : viewer.role === 'operator'
+            ? {
+                ...room.activeDisrupt,
+                label: '手册波动',
+                description: '雷达发现手册数据波动，请以随后口述的校正指令为准。',
+                targetRuleNumber: undefined,
+              }
+            : null
+        : room.activeDisrupt
+          ? { ...room.activeDisrupt }
+          : null;
+
+    const radarAlerts =
+      viewer.role === 'radar' ? room.radarAlerts.map((alert) => ({ ...alert })) : [];
+    const isManualBlackout = room.manualBlackoutUntil !== null && now < room.manualBlackoutUntil;
+    const actionLogs: ActionLog[] =
+      room.phase === 'RESULT'
+        ? room.actionLogs.map((log) => ({ ...log }))
+        : room.actionLogs
+            .filter((log) => {
+              const isFakeManualLog =
+                log.type === 'DISRUPT_TRIGGERED' &&
+                (log.detail.includes('篡改') || log.detail.includes('劫持'));
+              if (isFakeManualLog && viewer.role !== 'radar') {
+                return viewer.role === 'operator';
+              }
+
+              if (
+                log.type === 'CRISIS_SPAWNED' ||
+                log.type === 'CRISIS_RESOLVED' ||
+                log.type === 'CRISIS_TIMEOUT' ||
+                log.type === 'OP_CORRECT' ||
+                log.type === 'OP_WRONG'
+              ) {
+                return viewer.role !== 'manual';
+              }
+              return true;
+            })
+            .map((log) => {
+              if (viewer.role === 'radar') return { ...log };
+              const isFakeManualLog =
+                log.type === 'DISRUPT_TRIGGERED' &&
+                (log.detail.includes('篡改') || log.detail.includes('劫持'));
+              return {
+                ...log,
+                detail: isFakeManualLog
+                  ? '雷达检测到手册数据波动，请以校正指令为准'
+                  : log.type === 'DISRUPT_TRIGGERED'
+                    ? 'AI 捣乱事件已触发'
+                    : log.type === 'SYNC_HOLD'
+                      ? '响应同步长按'
+                      : log.detail.replace(/【[^】]+】/g, '【已隐藏】'),
+              };
+            });
+
+    const clientPlayers = room.players.map(
+      ({ socketId: _socketId, ...player }) => ({ ...player, stats: { ...player.stats } }),
+    );
 
     return {
       roomId: room.roomId,
       selfClientId: viewer.clientId,
       selfRole: viewer.role,
       phase: room.phase,
-      wave: room.wave,
-      waveTitle: wave.title,
-      step: room.step,
-      stepCount: wave.steps.length,
-      sym: isOperator ? null : room.sym,
-      stepDeadlineAt: room.stepDeadlineAt,
-      stepDurSec: room.stepDurSec,
-      holdUntil: room.holdUntil,
-      timeLeftSec: room.timeLeftSec,
-      pressure: room.pressure,
-      flow: room.flow,
-      controls: isOperator ? { ...room.controls } : null,
-      leverEcho: isRadar
-        ? { leverL: room.controls.leverL, leverR: room.controls.leverR }
+      act: room.act,
+      elapsedSec: room.elapsedSec,
+      remainingSec: room.remainingSec,
+      panelLayoutVersion: room.panelLayoutVersion,
+      lastOperationFeedback: room.lastOperationFeedback
+        ? { ...room.lastOperationFeedback }
         : null,
-      emg: { ...room.emg },
-      ventArmed: room.phase === 'PLAYING' && room.sym === 'vent' && room.holdUntil === 0,
-      vent: { ...room.vent },
-      lockUntil: room.lockUntil,
-      mistakes: room.mistakes,
-      misTouch: room.misTouch,
-      vents: room.vents,
-      blackouts: room.blackouts,
-      impCount: room.impCount,
-      blackoutUntil: room.blackoutUntil,
-      blackoutBy: room.blackoutBy,
-      page: room.page,
-      imp: { ...room.imp },
-      panelFlipped: isOperator && now < room.imp.flipUntil,
-      valvesSwapped: isOperator && now < room.imp.swapUntil,
-      players: room.players,
-      actionLogs: room.actionLogs,
-      result: room.result,
+      shipHealth: room.shipHealth,
+      sharedPower: room.sharedPower,
+      manualBlackoutUntil: room.manualBlackoutUntil,
+      isManualBlackout,
+      radarNoiseLevel: viewer.role === 'radar' ? room.radarNoiseLevel : 0,
+      radarStabilizeCooldownUntil:
+        viewer.role === 'radar' ? room.radarStabilizeCooldownUntil : null,
+      comboCount: room.comboCount,
+      overclockLevel: room.overclockLevel,
+      briefingEndsAt: room.briefingEndsAt,
+      briefingDismissedBy: [...room.briefingDismissedBy],
+      stateVersion: room.stateVersion,
+      players: clientPlayers,
+      panelControls,
+      manualRules,
+      activeCrises,
+      operatorCalibration,
+      activeDisrupt: visibleDisrupt,
+      radarAlerts,
+      syncWindow: room.syncWindow
+        ? { ...room.syncWindow, holdingPlayerIds: [...room.syncWindow.holdingPlayerIds] }
+        : null,
+      actionLogs,
+      result: room.result
+        ? {
+            ...room.result,
+            report: room.result.report
+              ? {
+                  ...room.result.report,
+                  awards: room.result.report.awards.map((award) => ({ ...award })),
+                }
+              : null,
+          }
+        : null,
       serverNow: now,
+      serverSentAt: now,
+      serverTimeScale,
     };
   }
 

@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BLACKOUT_POWER_THRESHOLD,
+  GAME_DURATION_SEC,
+  STATE_BROADCAST_INTERVAL_MS,
+  STATE_STALE_MS,
   SOCKET_EVENTS,
   type ClientRoomView,
   type ClientToServerEvents,
-  type LeverPos,
+  type GameAct,
   type PlayerRole,
   type SfxType,
 } from '@starship/shared';
 import { getSocket, type TypedSocket } from './net.ts';
+import { ROLE_META } from './meta.ts';
 import { Shell, Hud, Feed } from './ui.tsx';
 import { RadarEnd } from './ends/RadarEnd.tsx';
 import { OperatorEnd } from './ends/OperatorEnd.tsx';
@@ -17,6 +22,7 @@ import { Lobby } from './screens/Lobby.tsx';
 import { Result } from './screens/Result.tsx';
 import { clearRoomFromURL, initScanHost, roomIdFromURL } from './scan.ts';
 import { installPressFeedback } from './press.ts';
+import { ACT_LABEL } from './labels.ts';
 import { VoiceButton } from './VoiceButton.tsx';
 import { installVoiceCleanup, getVoiceStatus, joinVoice, leaveVoice } from './voice.ts';
 import {
@@ -56,12 +62,19 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [joined, setJoined] = useState(false);
   const [view, setView] = useState<ClientRoomView | null>(null);
+  /** Wall-clock arrival of the last authoritative state; used to spot a stalled link. */
+  const stateReceivedAtRef = useRef(Date.now());
+  /** Latest room state, readable from event handlers that run outside the render. */
+  const latestViewRef = useRef<ClientRoomView | null>(null);
+  const [nowTick, setNowTick] = useState(Date.now());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feeds, setFeeds] = useState<FeedItem[]>([]);
   const [shake, setShake] = useState<'' | 'shake' | 'shake2'>('');
   const [autoJoinRoomId, setAutoJoinRoomId] = useState<string>(() => roomIdFromURL());
   /* 门户页：主机进来先看规则和二维码，点按钮才进大厅；扫码进来的人直接进玩家界面 */
-  const [showPortal, setShowPortal] = useState<boolean>(() => !roomIdFromURL());
+  const [showPortal, setShowPortal] = useState<boolean>(
+    () => !roomIdFromURL() && !sessionStorage.getItem(STORAGE_ROOM_ID),
+  );
   const pendingJoinRef = useRef<string | null>(null);
   const autoCreatedRef = useRef(false);
   /** 此刻是否应该待在语音频道里（对局中 = true）。凭证响应回来时按它判断要不要真进 */
@@ -161,10 +174,18 @@ export default function App() {
       const next = pending;
       pending = null;
       if (!next) return;
-      setView((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      // Our state carries a fresh clock sample on every push, so compare the
+      // version plus the simulated time instead of serialising the whole object.
+      setView((prev) =>
+        prev && prev.stateVersion === next.stateVersion && prev.serverNow === next.serverNow
+          ? prev
+          : next,
+      );
     };
     socket.on(SOCKET_EVENTS.GAME_STATE_UPDATE, ({ state }) => {
       pending = state;
+      stateReceivedAtRef.current = Date.now();
+      latestViewRef.current = state;
       if (rafId === null) rafId = requestAnimationFrame(flushState);
     });
 
@@ -173,7 +194,8 @@ export default function App() {
       if (payload.type === 'error') kick('shake');
       if (payload.type === 'explosion') kick('shake2');
       if (payload.message) {
-        const at = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        // Label the line with match time, not the phone clock: three phones rarely agree.
+        const at = `${Math.floor(latestViewRef.current?.elapsedSec ?? 0)}s`;
         setFeeds((prev) => [
           { id: Date.now() + Math.random(), at, message: payload.message! },
           ...prev.slice(0, 4),
@@ -212,7 +234,10 @@ export default function App() {
      大厅等人时三台手机全挂着，纯粹白烧钱。
      结算页保留 —— 复盘吐槽比看结算数字重要，那几十秒不值几个钱。 */
   const inVoicePhase =
-    view?.phase === 'PLAYING' || view?.phase === 'WAVE_CLEAR' || view?.phase === 'RESULT';
+    view?.phase === 'BRIEFING' ||
+    view?.phase === 'PLAYING' ||
+    view?.phase === 'SYNC_RELEASE' ||
+    view?.phase === 'RESULT';
   const voiceTriesRef = useRef(0);
 
   useEffect(() => {
@@ -293,6 +318,10 @@ export default function App() {
   };
 
   const leaveRoom = () => {
+    // Tell the server first so the seat is freed and an empty room is deleted.
+    if (view) {
+      emit(SOCKET_EVENTS.ROOM_LEAVE, { roomId: view.roomId, clientId });
+    }
     sessionStorage.removeItem(STORAGE_ROOM_ID);
     setView(null);
     setFeeds([]);
@@ -308,19 +337,20 @@ export default function App() {
     setShowPortal(true);
   };
 
-  /* ── 对局操作：全部走 GAME_OP，服务端按 clientId 查身份，不信 payload ── */
-  const op = (payload: {
-    op: string;
-    controlId?: string;
-    value?: string | number;
-    action?: string;
-  }) => {
+  /* ── 对局操作：服务端按当前连接校验身份，payload 里的 clientId 只用于核对 ── */
+  const send = (event: keyof ClientToServerEvents, payload: Record<string, unknown>) => {
     if (!view) return;
-    emit(SOCKET_EVENTS.GAME_OP, { roomId: view.roomId, clientId, ...payload });
+    emit(event, { roomId: view.roomId, clientId, ...payload });
   };
-
-  const ventPress = () => op({ op: 'emg', action: 'press' });
-  const ventRelease = () => op({ op: 'emg', action: 'release' });
+  const operate = (controlId: string, actionType: string) =>
+    send(SOCKET_EVENTS.GAME_OPERATE_CONTROL, { controlId, actionType });
+  const denoise = () => send(SOCKET_EVENTS.GAME_RADAR_DENOISE, {});
+  const stabilize = () => send(SOCKET_EVENTS.GAME_RADAR_STABILIZE, {});
+  const crank = () => send(SOCKET_EVENTS.GAME_MANUAL_CRANK, {});
+  const calibrate = (delta: number) => send(SOCKET_EVENTS.GAME_CALIBRATE_ADJUST, { delta });
+  const syncPress = () => send(SOCKET_EVENTS.GAME_SYNC_HOLD_START, {});
+  const syncRelease = () => send(SOCKET_EVENTS.GAME_SYNC_HOLD_END, {});
+  const dismissBriefing = () => send(SOCKET_EVENTS.ROOM_DISMISS_BRIEFING, {});
 
   const [muted, setMutedState] = useState(false);
   const toggleMute = () => {
@@ -334,9 +364,27 @@ export default function App() {
   };
 
   /* ── 外壳状态 ── */
-  const playing = view?.phase === 'PLAYING' || view?.phase === 'WAVE_CLEAR' || view?.phase === 'READY';
-  const inStep = view?.phase === 'PLAYING' && view.holdUntil === 0;
-  const crit = !!view && inStep && (view.pressure >= 80 || view.vent.status === 'desync');
+  const playing =
+    view?.phase === 'PLAYING' ||
+    view?.phase === 'SYNC_RELEASE' ||
+    view?.phase === 'BRIEFING';
+  // In play the server pushes state every 500ms (simulated). Longer silence means a bad link.
+  const staleMs =
+    STATE_STALE_MS + STATE_BROADCAST_INTERVAL_MS / Math.max(1, view?.serverTimeScale ?? 1);
+  const stale = playing && nowTick - stateReceivedAtRef.current > staleMs;
+
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setInterval(() => setNowTick(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [playing]);
+
+  const crit =
+    !!view &&
+    playing &&
+    (view.shipHealth <= 30 ||
+      view.sharedPower < BLACKOUT_POWER_THRESHOLD ||
+      view.phase === 'SYNC_RELEASE');
 
   return (
     <Shell
@@ -352,20 +400,21 @@ export default function App() {
       {view && !showPortal ? (
         <Hud
           role={view.selfRole}
-          wave={inStep ? view.waveTitle : undefined}
-          clock={playing ? view.timeLeftSec : undefined}
+          wave={playing ? ACT_LABEL[view.act] : undefined}
+          clock={playing ? GAME_DURATION_SEC - view.elapsedSec : undefined}
           tags={
             <>
               <span className="tag mono">{view.roomId}</span>
-              {inStep && (
+              {playing && (
                 <span className="tag">
-                  第 {view.step + 1}/{view.stepCount} 步
+                  船体 {Math.round(view.shipHealth)}% · 电力 {Math.round(view.sharedPower)}%
                 </span>
               )}
-              {view.imp.text && view.serverNow < view.imp.until && (
-                <span className="tag red">捣乱鬼</span>
+              {view.activeDisrupt && view.phase === 'PLAYING' && (
+                <span className="tag red">{view.activeDisrupt.label}</span>
               )}
               {!connected && <span className="tag red">断线重连中</span>}
+              {stale && connected && <span className="tag red">连接不稳定</span>}
             </>
           }
         />
@@ -389,14 +438,6 @@ export default function App() {
       )}
 
       <Feed items={feeds} />
-
-      {/* 捣乱鬼嘲讽 */}
-      {view && inStep && view.imp.text && view.serverNow < view.imp.until && (
-        <div className="imp">
-          <span className="who">AI 捣乱鬼</span>
-          <span dangerouslySetInnerHTML={{ __html: view.imp.text }} />
-        </div>
-      )}
 
       {/* 建房 / 扫码加入的等待态 */}
       {!view && (
@@ -447,29 +488,68 @@ export default function App() {
         />
       )}
 
+      {/* 赛前简报：所有人读过再开局，最多 3 秒 */}
+      {view && !showPortal && view.phase === 'BRIEFING' && (
+        <div className="plate center" style={{ padding: '26px 14px' }}>
+          <div className="kicker">赛前简报</div>
+          <div className="strong" style={{ fontSize: 19, marginTop: 6 }}>
+            {ROLE_META[view.selfRole].title}
+          </div>
+          <div className="small" style={{ margin: '10px 0', lineHeight: 1.7 }}>
+            {ROLE_META[view.selfRole].desc}
+          </div>
+          <div className="row wrap tiny" style={{ justifyContent: 'center', gap: 6 }}>
+            <span className="tag">120 秒 · 四幕</span>
+            <span className="tag">A 报故障代号</span>
+            <span className="tag">C 查手册念步骤</span>
+            <span className="tag">B 照口令操作</span>
+            <span className="tag">全员同步长按 3 次</span>
+          </div>
+          <div className="tiny muted" style={{ marginTop: 12 }}>
+            {view.briefingDismissedBy.includes(clientId)
+              ? '等队友读完…'
+              : '读完后点下面按钮，全体确认或 3 秒后自动开始'}
+          </div>
+          <button
+            type="button"
+            className="btn"
+            style={{ marginTop: 12 }}
+            disabled={view.briefingDismissedBy.includes(clientId)}
+            onClick={dismissBriefing}
+          >
+            {view.briefingDismissedBy.includes(clientId) ? '✅ 已确认' : '读完了，开始抢修'}
+          </button>
+        </div>
+      )}
+
       {/* 对局：三端各自的主界面 */}
       {view && !showPortal && playing && view.selfRole === 'radar' && (
-        <RadarEnd view={view} onVentPress={ventPress} onVentRelease={ventRelease} />
+        <RadarEnd
+          view={view}
+          onDenoise={denoise}
+          onStabilize={stabilize}
+          onSyncPress={syncPress}
+          onSyncRelease={syncRelease}
+        />
       )}
 
       {view && !showPortal && playing && view.selfRole === 'operator' && (
         <OperatorEnd
           view={view}
-          onLever={(id: 'leverL' | 'leverR', value: LeverPos) =>
-            op({ op: 'lever', controlId: id, value })
-          }
-          onSlider={(value: number, commit: boolean) =>
-            op({ op: 'slider', controlId: 'slider', value, action: commit ? 'commit' : 'drag' })
-          }
-          onCable={(id) => op({ op: 'cable', controlId: id })}
-          onPower={() => op({ op: 'power' })}
-          onEmgPress={ventPress}
-          onEmgRelease={ventRelease}
+          onOperate={operate}
+          onCalibrate={calibrate}
+          onSyncPress={syncPress}
+          onSyncRelease={syncRelease}
         />
       )}
 
       {view && !showPortal && playing && view.selfRole === 'manual' && (
-        <ManualEnd view={view} onVentPress={ventPress} onVentRelease={ventRelease} />
+        <ManualEnd
+          view={view}
+          onCrank={crank}
+          onSyncPress={syncPress}
+          onSyncRelease={syncRelease}
+        />
       )}
 
       {/* 结算 */}

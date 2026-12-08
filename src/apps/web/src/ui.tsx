@@ -114,14 +114,17 @@ export function EmgButton({
   on,
   down,
   label = '按住泄压',
+  hint = '三人一起按住 · 松手会暂停进度',
   onPress,
   onRelease,
 }: {
-  /** 现在能不能按（泄压步进行中且不在步骤停顿） */
+  /** 现在能不能按（同步窗口进行中） */
   on?: boolean;
   /** 服务端认定的按下状态 */
   down?: boolean;
   label?: string;
+  /** 锁定时显示的第二行提示 */
+  hint?: string;
   onPress?: () => void;
   onRelease?: () => void;
 }) {
@@ -142,10 +145,11 @@ export function EmgButton({
       onPointerUp={() => handle(false)}
       onPointerLeave={() => down && handle(false)}
       onPointerCancel={() => down && handle(false)}
+      style={{ touchAction: 'none' }}
     >
       <div className="lock">
-        <span className="l0">紧急泄压 · 平时锁死</span>
-        <span className="l1">三端齐按 · 误差 2 秒内</span>
+        <span className="l0">同步长按 · 平时锁死</span>
+        <span className="l1">{hint}</span>
       </div>
       <div className="cap">{label}</div>
     </div>

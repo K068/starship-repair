@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ClientRoomView } from '@starship/shared';
+import type { ClientRoomView, PlayerRole } from '@starship/shared';
 import { ROLE_META } from '../meta.ts';
 
 interface Props {
@@ -7,6 +7,49 @@ interface Props {
   isHost: boolean;
   onRematch: () => void;
   onLeave: () => void;
+}
+
+const RATING_TEXT: Record<string, string> = {
+  S: '完美抢修',
+  A: '干净利落',
+  B: '有惊无险',
+  C: '勉强撑住',
+  F: '飞船报废',
+};
+
+/** What each role is credited for on the result card. */
+function highlights(view: ClientRoomView, role: PlayerRole): string[] {
+  const player = view.players.find((p) => p.role === role);
+  const stats = player?.stats;
+  if (!player || !stats) return [];
+
+  const items: string[] = [];
+  const add = (value: number, text: string) => {
+    if (value > 0) items.push(`${text} ${value}`);
+  };
+  switch (role) {
+    case 'radar':
+      add(stats.radarDenoise, '去噪');
+      add(stats.radarStabilize, '稳压');
+      add(stats.crisisTimeouts, '漏报超时');
+      break;
+    case 'manual':
+      add(stats.manualCranks, '手摇发电');
+      add(stats.crisisTimeouts, '超时');
+      break;
+    case 'operator':
+      add(stats.correctOps, '正确操作');
+      add(stats.wrongOps, '误操作');
+      add(stats.blackoutsCaused, '引发断电');
+      break;
+  }
+  add(stats.successfulSyncs, '同步成功');
+  add(stats.missedSyncs, '同步失败');
+  return items;
+}
+
+function successfulSyncs(view: ClientRoomView): number {
+  return Math.max(0, ...view.players.map((p) => p.stats.successfulSyncs));
 }
 
 export function Result({ view, isHost, onRematch, onLeave }: Props) {
@@ -21,35 +64,64 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
           <div className={`badge ${result.victory ? 'win' : 'lose'}`}>{result.rating}</div>
           <div className="grow">
             <div className="strong" style={{ fontSize: 19 }}>
-              {result.victory ? '🎉 三波危机全部解除' : '💥 飞船原地爆炸'}
+              {result.victory ? '🎉 曲速点火成功' : `💥 ${result.reason}`}
             </div>
             <div className="small muted" style={{ marginTop: 4, lineHeight: 1.5 }}>
-              {result.reason === 'clear'
-                ? `撑过 ${result.wavesCleared} 波危机`
-                : '90 秒到点，没修完'}
+              {result.victory ? result.reason : RATING_TEXT[result.rating]}
             </div>
             <div className="row wrap tiny mono" style={{ marginTop: 6, gap: 5 }}>
               <span className="tag">耗时 {result.elapsedSec}s</span>
-              <span className="tag">失误 {result.mistakes}</span>
-              <span className="tag">误触 {result.misTouch}</span>
-              <span className="tag">泄压 {result.vents}</span>
-              <span className="tag">断电 {result.blackouts}</span>
-              <span className="tag">捣乱 {result.imps}</span>
+              <span className="tag">船体 {result.finalHealth}%</span>
+              <span className="tag">本局 {view.players.length} 人</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* AI 战报 */}
+      {/* Per-role contribution */}
       <div className="plate">
         <div className="row between" style={{ marginBottom: 8 }}>
-          <span className="strong small">🤖 AI 毒舌战报</span>
-          {result.report && <span className="tag">{result.report.generatedBy}</span>}
+          <span className="strong small">🧑‍🚀 本局贡献</span>
+        </div>
+        <div className="col">
+          {view.players.map((player) => {
+            const items = highlights(view, player.role);
+            return (
+              <div key={player.clientId} className="contrib" data-role={player.role}>
+                <div className="who">
+                  <span className="tag role" data-role={player.role}>
+                    {ROLE_META[player.role].short}
+                  </span>
+                  <span>{player.name}</span>
+                  {player.isBot && <span className="tag">AI</span>}
+                </div>
+                <div className="row wrap tiny mono" style={{ gap: 4, marginTop: 4 }}>
+                  {items.length > 0 ? (
+                    items.map((item) => (
+                      <span key={item} className="tag">
+                        {item}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="muted">本局没有记录</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* AI battle report */}
+      <div className="plate">
+        <div className="row between" style={{ marginBottom: 8 }}>
+          <span className="strong small">🤖 AI 船长战报</span>
+          {result.report && <span className="tag">{result.report.generatedBy === 'llm' ? 'AI 生成' : '备用文案'}</span>}
         </div>
 
         {result.reportStatus === 'pending' || !result.report ? (
           <div className="screen center muted small" style={{ padding: '20px 10px' }}>
-            AI 船长正在翻监控录像写吐槽（4 秒超时自动兜底）…
+            AI 船长正在翻监控录像（超时会自动换成备用评语）…
           </div>
         ) : (
           <div className="col">
@@ -77,10 +149,10 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
         )}
       </div>
 
-      {/* 操作日志 */}
+      {/* Action log */}
       <div className="plate">
         <button type="button" className="btn sm ghost block" onClick={() => setShowLogs((v) => !v)}>
-          {showLogs ? '收起操作日志' : `查看操作日志（${view.actionLogs.length} 条）`}
+          {showLogs ? '收起行动记录' : `查看行动记录（${view.actionLogs.length} 条）`}
         </button>
         {showLogs && (
           <div
@@ -89,8 +161,7 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
           >
             {view.actionLogs.map((log) => (
               <div key={log.id}>
-                <span className="muted">[{log.elapsedSec}s]</span>{' '}
-                {log.actorName ? `${log.actorName}：` : ''}
+                <span className="muted">[{log.elapsedSec}s]</span> {log.actorName ? `${log.actorName}：` : ''}
                 {log.detail}
               </div>
             ))}

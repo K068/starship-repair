@@ -259,6 +259,8 @@ body {
     inset 0 0 60px rgba(120, 90, 40, 0.35);
   overflow: hidden;
   padding: 16px 10px 52px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: #2a2018;
   font-family: 'KaiTi', 'STKaiti', 'Kaiti SC', '华文楷体', '楷体', 'AR PL UKai CN', 'FangSong',
     'STFangsong', serif;
@@ -269,17 +271,7 @@ body {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 50%;
-  width: 26px;
-  margin-left: -13px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(90, 60, 20, 0.3) 45%,
-    rgba(60, 40, 10, 0.5) 50%,
-    rgba(90, 60, 20, 0.3) 55%,
-    transparent
-  );
+  display: none;
   pointer-events: none;
   z-index: 1;
 }
@@ -318,6 +310,8 @@ body {
   left: 10px;
   right: 10px;
   bottom: 26px;
+  background: linear-gradient(180deg, rgba(234, 217, 184, 0), var(--paper) 55%);
+  padding-top: 8px;
   font-size: 13px;
   color: #b3261e;
   text-align: center;
@@ -1472,4 +1466,224 @@ body {
 @media (max-width: 359px) {
   .voice-txt { display: none; }
   .voice-fab { padding: 0 8px; }
+}
+
+/* ---------- 统一版新增：四幕玩法用到的几块小部件 ---------- */
+
+.sign + .plate .row {
+  margin-top: 6px;
+}
+.sign + .plate .row:first-of-type {
+  margin-top: 0;
+}
+
+/* 雷达牌被雪花干扰：图标糊掉，只看得出「有警报」 */
+.sign.noisy .sym svg,
+.sign.noisy .title,
+.sign.noisy .cd {
+  filter: blur(5px);
+  opacity: 0.55;
+}
+.sign.noisy::after {
+  content: '雷达雪花干扰';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 4px;
+  color: #d9dce2;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.04) 0 2px,
+    transparent 2px 4px
+  );
+  pointer-events: none;
+}
+.sign.red { box-shadow: 0 var(--sink) 0 #15161a, inset 0 0 0 3px var(--red); }
+
+/* 操作手的面板与按键 */
+.panelbox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: linear-gradient(180deg, #545962, #44484f);
+}
+.panel-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.pkey {
+  position: relative;
+  appearance: none;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--key) 82%, #17181b);
+  box-shadow: 0 var(--sink) 0 #15161a;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform var(--press) cubic-bezier(0.2, 1.5, 0.4, 1),
+    box-shadow var(--press) ease,
+    filter var(--press) ease;
+}
+.pkey:active:not(:disabled),
+.pkey[data-pressed]:not(:disabled) {
+  transform: translateY(var(--sink));
+  box-shadow: 0 0 0 #15161a;
+  transition: none;
+}
+.pkey.off { opacity: 0.55; cursor: not-allowed; }
+.pkey.lit {
+  filter: brightness(1.3) saturate(1.2);
+  box-shadow:
+    0 var(--sink) 0 #15161a,
+    0 0 16px color-mix(in srgb, var(--key) 70%, transparent);
+}
+.pbody {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 4px 9px;
+}
+.picon { display: grid; place-items: center; height: 46px; }
+.picon svg { width: 44px; height: 44px; }
+.ptype {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: #f4f5f7;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+}
+
+/* 操作结果反馈条：对了绿一下，错了红一下，1 秒后自动消失 */
+.opfb {
+  min-height: 20px;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  color: #d9dce2;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.opfb.show { opacity: 1; }
+.opfb.bad { color: #ff8b82; }
+
+/* 手册：按舱室分页，每行 = 图标 + 颜色 + 步骤。自有类名，不复用旧 .rule 的压暗和荧光条 */
+.book .manual-list {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 6px;
+}
+.manual-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 8px;
+  border: 1.5px solid rgba(120, 90, 40, 0.35);
+  border-radius: 8px;
+  background: rgba(255, 253, 245, 0.5);
+  color: #2a2018;
+  transition:
+    opacity 0.2s,
+    border-color 0.2s;
+  opacity: 0.62;
+}
+.manual-rule.active {
+  opacity: 1;
+  border-color: #b3261e;
+  background: rgba(255, 253, 245, 0.95);
+  box-shadow: 0 0 0 2px rgba(224, 53, 43, 0.28);
+}
+.mhead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.mico {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+.mico svg {
+  width: 30px;
+  height: 30px;
+  overflow: visible;
+}
+.mwave {
+  font-size: 14px;
+  font-weight: 900;
+  color: #2a2018;
+}
+.mtag {
+  background: #f2ff3a;
+  color: #2a2018;
+  border-color: #b3261e;
+}
+.mcond {
+  color: #7b3f00;
+  font-weight: 700;
+  margin-top: 2px;
+}
+.msteps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  list-style: none;
+  padding: 0;
+  margin: 2px 0 0;
+}
+.msteps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: #2a2018;
+}
+.msteps li.done {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+.msteps .muted {
+  color: #5a4a32 !important;
+}
+.msym {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.msym svg {
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+}
+.book .note {
+  line-height: 1.35;
+}
+
+/* 结算页：本局贡献 */
+.contrib {
+  border: var(--stroke) solid var(--ink);
+  border-radius: 12px;
+  background: #0d0e10;
+  padding: 8px 10px;
+}
+.contrib .who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #d9dce2;
 }

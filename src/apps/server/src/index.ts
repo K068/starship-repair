@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import { gzip as gzipCb } from 'node:zlib';
 import { promisify } from 'node:util';
 import dotenv from 'dotenv';
@@ -18,7 +18,7 @@ import {
   type ServerToClientEvents,
   type VoiceTokenResultPayload,
 } from '@starship/shared';
-import { generateBattleReport } from './aiService.js';
+import { buildFallbackReport, generateBattleReport } from './aiService.js';
 import { BotSimulator } from './botSimulator.js';
 import { GameEngine } from './gameEngine.js';
 import { RoomError, RoomManager } from './roomManager.js';
@@ -41,10 +41,10 @@ const GAME_TIME_SCALE = Number(process.env.GAME_TIME_SCALE || 1);
 const TRTC_SDK_APP_ID = Number(process.env.TRTC_SDK_APP_ID || 0);
 const TRTC_SECRET_KEY = String(process.env.TRTC_SECRET_KEY || '');
 const VOICE_ENABLED = Number.isInteger(TRTC_SDK_APP_ID) && TRTC_SDK_APP_ID > 0 && TRTC_SECRET_KEY.length > 0;
-/** 凭证有效期：一局 90 秒，给 2 小时足够覆盖一局 + 结算页复盘 */
+/** 凭证有效期：一局 120 秒，给 2 小时足够覆盖一局 + 结算页复盘 */
 const VOICE_SIG_EXPIRE_SEC = 7200;
 /** 只有这些阶段才签发语音凭证：大厅 / 准备阶段不进频道，避免白烧时长 */
-const VOICE_PHASES: ReadonlyArray<RoomState['phase']> = ['PLAYING', 'WAVE_CLEAR', 'RESULT'];
+const VOICE_PHASES: ReadonlyArray<RoomState['phase']> = ['BRIEFING', 'PLAYING', 'SYNC_RELEASE', 'RESULT'];
 
 const fastify = Fastify({ logger: true });
 const roomManager = new RoomManager();
@@ -177,25 +177,43 @@ function emitSfx(
   payload: GameSfxTriggerPayload,
   targetRole?: PlayerRole,
 ): void {
-  if (!targetRole) {
+  const resolvedTarget = targetRole ?? payload.targetRole;
+  if (!resolvedTarget) {
+    if (payload.sensitive) {
+      fastify.log.warn(
+        { roomId, type: payload.type },
+        'Dropped sensitive SFX with no recipient role',
+      );
+      return;
+    }
     io.to(roomId).emit(SOCKET_EVENTS.GAME_SFX_TRIGGER, payload);
     return;
   }
+  const scopedPayload: GameSfxTriggerPayload = {
+    ...payload,
+    targetRole: resolvedTarget,
+  };
   const room = roomManager.getRoom(roomId);
   if (!room) return;
   for (const player of room.players) {
-    if (player.role === targetRole && player.isConnected && player.socketId) {
-      io.to(player.socketId).emit(SOCKET_EVENTS.GAME_SFX_TRIGGER, payload);
+    if (player.role === resolvedTarget && !player.isBot && player.isConnected && player.socketId) {
+      io.to(player.socketId).emit(SOCKET_EVENTS.GAME_SFX_TRIGGER, scopedPayload);
     }
   }
 }
 
 function broadcastRoomState(room: RoomState, now = gameEngine.getRoomNow(room.roomId)): void {
+  roomManager.bumpStateVersion(room);
   for (const player of room.players) {
     if (!player.isConnected || !player.socketId) {
       continue;
     }
-    const view = roomManager.buildClientView(room, player.clientId, now);
+    const view = roomManager.buildClientView(
+      room,
+      player.clientId,
+      now,
+      gameEngine.getTimeScale(),
+    );
     io.to(player.socketId).emit(SOCKET_EVENTS.GAME_STATE_UPDATE, { state: view });
   }
 }
@@ -209,19 +227,21 @@ gameEngine = new GameEngine(
     },
     onSfxTrigger: emitSfx,
     onGameEnded: (room) => {
-      void generateBattleReport(room).then((report) => {
-        if (room.phase !== 'RESULT' || !room.result) {
-          return;
-        }
-        room.result.report = report;
-        room.result.reportStatus = 'ready';
-        room.updatedAt = Date.now();
-        fastify.log.info(
-          { roomId: room.roomId, generatedBy: report.generatedBy },
-          'AI battle report ready',
-        );
-        broadcastRoomState(room);
-      });
+      void generateBattleReport(room)
+        .catch(() => buildFallbackReport(room))
+        .then((report) => {
+          if (room.phase !== 'RESULT' || !room.result) {
+            return;
+          }
+          room.result.report = report;
+          room.result.reportStatus = 'ready';
+          room.updatedAt = Date.now();
+          fastify.log.info(
+            { roomId: room.roomId, generatedBy: report.generatedBy },
+            'AI battle report ready',
+          );
+          broadcastRoomState(room);
+        });
     },
   },
   { timeScale: GAME_TIME_SCALE },
@@ -230,6 +250,22 @@ gameEngine = new GameEngine(
 botSimulator = new BotSimulator(roomManager, gameEngine, emitSfx, {
   timeScale: GAME_TIME_SCALE,
 });
+
+function requireSocketBinding(
+  socket: Socket<ClientToServerEvents, ServerToClientEvents>,
+  roomId: string,
+  clientId: string,
+): void {
+  const normalizedRoomId = roomId.trim().toUpperCase();
+  const binding = roomManager.getSocketBinding(socket.id);
+  if (
+    !binding ||
+    binding.roomId !== normalizedRoomId ||
+    binding.clientId !== clientId
+  ) {
+    throw new RoomError('UNAUTHORIZED', '客户端身份或房间与当前连接不匹配');
+  }
+}
 
 function emitSocketError(
   socket: Socket<ClientToServerEvents, ServerToClientEvents>,
@@ -300,6 +336,7 @@ io.on('connection', (socket) => {
 
   socket.on(SOCKET_EVENTS.ROOM_TOGGLE_READY, (payload) => {
     try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
       const room = roomManager.toggleReady(payload.roomId, payload.clientId);
       broadcastRoomState(room);
     } catch (err) {
@@ -309,6 +346,7 @@ io.on('connection', (socket) => {
 
   socket.on(SOCKET_EVENTS.ROOM_SELECT_ROLE, (payload) => {
     try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
       const room = roomManager.selectRole(payload.roomId, payload.clientId, payload.role);
       broadcastRoomState(room);
     } catch (err) {
@@ -318,6 +356,7 @@ io.on('connection', (socket) => {
 
   socket.on(SOCKET_EVENTS.ROOM_ADD_BOT, (payload) => {
     try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
       const { room } = roomManager.addBot(payload.roomId, payload.clientId);
       broadcastRoomState(room);
     } catch (err) {
@@ -327,6 +366,7 @@ io.on('connection', (socket) => {
 
   socket.on(SOCKET_EVENTS.ROOM_REMOVE_BOT, (payload) => {
     try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
       const { room } = roomManager.removeBot(payload.roomId, payload.clientId);
       broadcastRoomState(room);
     } catch (err) {
@@ -336,7 +376,32 @@ io.on('connection', (socket) => {
 
   socket.on(SOCKET_EVENTS.ROOM_START_GAME, (payload) => {
     try {
-      gameEngine.startGame(payload.roomId, payload.clientId);
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.startGame(payload.roomId, payload.clientId, payload.skipBriefing ?? false);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.ROOM_LEAVE, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      const { room } = roomManager.leaveRoom(payload.roomId, payload.clientId);
+      void socket.leave(payload.roomId.trim().toUpperCase());
+      socket.emit(SOCKET_EVENTS.ROOM_LEFT, {
+        roomId: payload.roomId.trim().toUpperCase(),
+        clientId: payload.clientId,
+      });
+      if (room) broadcastRoomState(room);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.ROOM_DISMISS_BRIEFING, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.dismissBriefing(payload.roomId, payload.clientId);
     } catch (err) {
       emitSocketError(socket, err);
     }
@@ -344,6 +409,7 @@ io.on('connection', (socket) => {
 
   socket.on(SOCKET_EVENTS.ROOM_REMATCH, (payload) => {
     try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
       gameEngine.rematch(
         payload.roomId,
         payload.clientId,
@@ -354,9 +420,69 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on(SOCKET_EVENTS.GAME_OP, (payload) => {
+  socket.on(SOCKET_EVENTS.GAME_OPERATE_CONTROL, (payload) => {
     try {
-      gameEngine.handleOp(payload.roomId, payload.clientId, payload);
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleOperateControl(
+        payload.roomId,
+        payload.clientId,
+        payload.controlId,
+        payload.actionType,
+      );
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_RADAR_DENOISE, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleRadarDenoise(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_RADAR_STABILIZE, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleRadarStabilize(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_MANUAL_CRANK, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleManualCrank(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_CALIBRATE_ADJUST, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleCalibrateAdjust(payload.roomId, payload.clientId, payload.delta);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_SYNC_HOLD_START, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleSyncHoldStart(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_SYNC_HOLD_END, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleSyncHoldEnd(payload.roomId, payload.clientId);
     } catch (err) {
       emitSocketError(socket, err);
     }
@@ -381,7 +507,7 @@ io.on('connection', (socket) => {
       }
 
       // 身份一律按 socket 反查：谁连的这个 socket 就是谁。
-      // payload 里的任何身份字段都不可信（与 GAME_OP 同一原则）。
+      // payload 里的任何身份字段都不可信（与对局事件同一原则）。
       const player = room.players.find((p) => p.socketId === socket.id && p.isConnected);
       if (!player) {
         reply({ enabled: true, ok: false, reason: 'PLAYER_NOT_FOUND' });
@@ -412,7 +538,6 @@ io.on('connection', (socket) => {
       reply({ enabled: true, ok: false, reason: 'SIGN_FAILED' });
     }
   });
-
   socket.on('disconnect', () => {
     const result = roomManager.handleDisconnect(socket.id);
     if (result) {

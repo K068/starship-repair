@@ -1,9 +1,12 @@
+import OpenAI from 'openai';
 import {
   ALL_ROLES,
-  pickAward,
+  MAX_AWARD_ROAST_LENGTH,
+  MAX_AWARD_TITLE_LENGTH,
+  MAX_HEADLINE_LENGTH,
+  MAX_SHIP_FATE_LENGTH,
   type AiAward,
   type AiBattleReport,
-  type AwardStats,
   type Player,
   type PlayerRole,
   type RoomState,
@@ -24,47 +27,130 @@ const ROLE_LABELS: Record<PlayerRole, string> = {
   manual: '残缺手册员',
 };
 
-function awardStatsOf(room: RoomState): AwardStats {
-  const result = room.result;
-  return {
-    sec: result?.elapsedSec ?? 0,
-    mistakes: room.mistakes,
-    misTouch: room.misTouch,
-    vents: room.vents,
-    blackouts: room.blackouts,
-    imps: room.impCount,
-    timeout: result ? result.reason === 'timeout' : false,
-    selfBlackout: room.blackoutBy === 'manual',
-  };
-}
+function buildFallbackAward(player: Player, maxWrongOps: number): AiAward {
+  const stats = player.stats;
+  const { correctOps, wrongOps, blackoutsCaused, syncDelayAvgMs } = stats;
 
-/** 兜底称号：直接用 demo 那套模板池，条件是事实、文案是吐槽 */
-function buildFallbackAward(player: Player, stats: AwardStats): AiAward {
-  const { title, roast } = pickAward(player.role, stats);
-  return { role: player.role, playerName: player.name, title, roast };
+  if (wrongOps >= 2 || (maxWrongOps > 0 && wrongOps === maxWrongOps)) {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '首席背锅侠',
+      roast: `狂按错 ${wrongOps} 次开关，船长怀疑你是敌方派来的卧底。`,
+    };
+  }
+
+  if (blackoutsCaused >= 1) {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '电力黑洞',
+      roast: `手滑搞出 ${blackoutsCaused} 次全船停电，建议发配去踩发电机。`,
+    };
+  }
+
+  if (player.role === 'radar' && stats.radarStabilize >= 1) {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '时间管理大师',
+      roast: `紧急稳压 ${stats.radarStabilize} 次，硬给队友续出一条生路。`,
+    };
+  }
+
+  if (player.role === 'radar' && stats.radarDenoise >= 4) {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '雪花橡皮擦',
+      roast: `去噪 ${stats.radarDenoise} 次，把雷达擦得比二手船挡风玻璃还亮。`,
+    };
+  }
+
+  if (player.role === 'manual' && stats.manualCranks >= 2) {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '人肉发电机',
+      roast: `手摇发电 ${stats.manualCranks} 次，建议给手臂单独买保险。`,
+    };
+  }
+
+  if (player.role === 'manual' && stats.manualLookups >= 5) {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '翻页狂魔',
+      roast: `查表 ${stats.manualLookups} 次，手册边角已经被翻出包浆。`,
+    };
+  }
+
+  if (wrongOps === 0 && correctOps >= 5) {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '星际救世主',
+      roast: `精准操作 ${correctOps} 次零失误，硬生生把破船焊进了曲速通道！`,
+    };
+  }
+
+  if (syncDelayAvgMs >= 2000) {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '慢半拍选手',
+      roast: `同步泄压平均延迟 ${syncDelayAvgMs}ms，差点送队友上天。`,
+    };
+  }
+
+  if (player.role === 'radar') {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '人肉警报器',
+      roast: `播报 ${stats.radarAnnouncements} 次警报，喊哑了半条银河系。`,
+    };
+  }
+
+  if (player.role === 'manual') {
+    return {
+      role: player.role,
+      playerName: player.name,
+      title: '涂鸦翻译官',
+      roast: `顶着黑屏和假手册查表 ${stats.manualLookups} 次，建议加薪一颗螺丝钉。`,
+    };
+  }
+
+  return {
+    role: player.role,
+    playerName: player.name,
+    title: '狂躁电工',
+    roast: `完成 ${correctOps} 次抢修，稳得不像在开拼夕夕二手船。`,
+  };
 }
 
 export function buildFallbackReport(room: RoomState): AiBattleReport {
   const victory = room.result?.victory ?? false;
-  const rating = room.result?.rating ?? 'C';
-  const elapsedSec = room.result?.elapsedSec ?? 0;
-  const stats = awardStatsOf(room);
+  const health = room.result?.finalHealth ?? room.shipHealth;
+  const rating = room.result?.rating ?? (victory ? 'B' : 'F');
+  const elapsedSec = room.result?.elapsedSec ?? room.elapsedSec;
+  const maxWrongOps = Math.max(...room.players.map((p) => p.stats.wrongOps), 0);
 
   let headline = '破船险胜，友情小船微晃';
-  let shipFate = `耗时 ${elapsedSec} 秒勉强保住飞船（评级 ${rating}），下次别贪便宜买二手船了。`;
+  let shipFate = `耗时 ${elapsedSec} 秒勉强跃迁成功，船体剩余 ${health}%（评级 ${rating}），下次别贪便宜买二手船了。`;
 
   if (!victory) {
     headline = '拼夕夕号原地升天，友情清零';
     shipFate = `坚持了 ${elapsedSec} 秒后彻底散架，太空垃圾场喜提三位塑料战友。`;
   } else if (rating === 'S') {
-    headline = '零失误通关？你们是专业修船工吧';
-    shipFate = `历时 ${elapsedSec} 秒完美排险，二手破船开出了旗舰气势！`;
+    headline = '丝血不掉？你们是专业修船工吧';
+    shipFate = `历时 ${elapsedSec} 秒以 ${health}% 血量完美跃迁，二手破船开出了旗舰气势！`;
   }
 
   return {
     headline,
     shipFate,
-    awards: room.players.map((player) => buildFallbackAward(player, stats)),
+    awards: room.players.map((player) => buildFallbackAward(player, maxWrongOps)),
     generatedBy: 'fallback',
   };
 }
@@ -84,81 +170,108 @@ function isValidRole(value: unknown): value is PlayerRole {
   return typeof value === 'string' && (ALL_ROLES as readonly string[]).includes(value);
 }
 
-function parseAndValidateReport(rawContent: string, room: RoomState): AiBattleReport | null {
-  const cleaned = stripCodeFences(rawContent);
-  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
+export function parseAndValidateReport(rawContent: string, room: RoomState): AiBattleReport {
+  let cleaned: string;
+  let parsed: unknown;
+  try {
+    cleaned = stripCodeFences(rawContent);
+    parsed = JSON.parse(cleaned);
+  } catch {
+    return buildFallbackReport(room);
+  }
+
+  if (!isPlainRecord(parsed)) return buildFallbackReport(room);
+  const { headline, shipFate, awards } = parsed;
   if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    typeof parsed.headline !== 'string' ||
-    !parsed.headline.trim() ||
-    typeof parsed.shipFate !== 'string' ||
-    !parsed.shipFate.trim() ||
-    !Array.isArray(parsed.awards)
+    typeof headline !== 'string' ||
+    !headline.trim() ||
+    headline.trim().length > MAX_HEADLINE_LENGTH ||
+    typeof shipFate !== 'string' ||
+    !shipFate.trim() ||
+    shipFate.trim().length > MAX_SHIP_FATE_LENGTH ||
+    !Array.isArray(awards) ||
+    awards.length !== room.players.length
   ) {
-    return null;
+    return buildFallbackReport(room);
   }
 
   const fallback = buildFallbackReport(room);
-  const rawAwards = parsed.awards as Array<Record<string, unknown>>;
-
-  const awards: AiAward[] = room.players.map((player, index) => {
-    const matched =
-      rawAwards.find(
-        (item) =>
-          item &&
-          (item.role === player.role ||
-            (typeof item.playerName === 'string' && item.playerName.trim() === player.name)),
-      ) ?? rawAwards[index];
-
+  const seenRoles = new Set<PlayerRole>();
+  const validatedAwards: AiAward[] = [];
+  for (const [index, player] of room.players.entries()) {
+    const candidate = awards[index];
+    if (!isPlainRecord(candidate)) return fallback;
+    const { role, title, roast } = candidate;
     if (
-      matched &&
-      typeof matched.title === 'string' &&
-      matched.title.trim() &&
-      typeof matched.roast === 'string' &&
-      matched.roast.trim()
+      !isValidRole(role) ||
+      role !== player.role ||
+      seenRoles.has(role) ||
+      typeof title !== 'string' ||
+      !title.trim() ||
+      title.trim().length > MAX_AWARD_TITLE_LENGTH ||
+      typeof roast !== 'string' ||
+      !roast.trim() ||
+      roast.trim().length > MAX_AWARD_ROAST_LENGTH
     ) {
-      return {
-        role: isValidRole(matched.role) ? matched.role : player.role,
-        playerName: player.name,
-        title: matched.title.trim().slice(0, 12),
-        roast: matched.roast.trim().slice(0, 60),
-      };
+      return fallback;
     }
-
-    return fallback.awards[index];
-  });
+    seenRoles.add(role);
+    validatedAwards.push({
+      role,
+      playerName: player.name,
+      title: title.trim(),
+      roast: roast.trim(),
+    });
+  }
 
   return {
-    headline: parsed.headline.trim().slice(0, 30),
-    shipFate: parsed.shipFate.trim().slice(0, 100),
-    awards,
+    headline: headline.trim(),
+    shipFate: shipFate.trim(),
+    awards: validatedAwards,
     generatedBy: 'llm',
   };
 }
 
-function buildUserPrompt(room: RoomState): string {
-  const playerLines = room.players.map(
-    (p) =>
-      `- ${p.name}（role: ${p.role} / ${ROLE_LABELS[p.role]}${p.isBot ? ' / AI机器人' : ''}）：按对=${p.stats.correctOps}，误触=${p.stats.wrongOps}，引发断电=${p.stats.blackoutsCaused}，泄压=${p.stats.vents} 次，泄压滞后=${p.stats.ventDelayMs}ms`,
-  );
+export function buildUserPrompt(room: RoomState): string {
+  const playerLines = room.players.map((p) => {
+    const s = p.stats;
+    return [
+      `- 岗位：${p.role} / ${ROLE_LABELS[p.role]}${p.isBot ? ' / AI机器人' : ''}`,
+      `正确=${s.correctOps}，失误=${s.wrongOps}，黑屏=${s.blackoutsCaused}，同步平均延迟=${s.syncDelayAvgMs}ms`,
+      `岗位贡献：播报=${s.radarAnnouncements}，去噪=${s.radarDenoise}，稳压=${s.radarStabilize}，查表=${s.manualLookups}，手摇=${s.manualCranks}`,
+    ].join('；');
+  });
 
-  const keyLogs = room.actionLogs
-    .filter((log) => log.type !== 'STEP_START' && log.type !== 'OP_CORRECT')
-    .slice(-15)
-    .map((log) => `[${log.elapsedSec}s] ${log.actorName ? `${log.actorName}: ` : ''}${log.detail}`);
+  const eventCounts = room.actionLogs.reduce<Record<string, number>>((counts, log) => {
+    counts[log.type] = (counts[log.type] ?? 0) + 1;
+    return counts;
+  }, {});
+  const keyEvents = Object.entries(eventCounts)
+    .map(([type, count]) => `${type}×${count}`)
+    .join('、');
+  // How far apart the three crew members pressed the sync button, averaged per player.
+  const syncSamples = room.players.filter((p) => p.stats.syncHoldCount > 0);
+  const syncSpreadMs = syncSamples.length
+    ? Math.round(
+        (Math.max(...syncSamples.map((p) => p.stats.syncDelayAvgMs)) -
+          Math.min(...syncSamples.map((p) => p.stats.syncDelayAvgMs))) *
+          10,
+      ) / 10
+    : 0;
 
-  const result = room.result;
   return [
-    `对局结果：${result?.victory ? '三波危机全部解除' : '90 秒到点飞船爆炸'}，评级：${result?.rating ?? 'C'}，耗时：${result?.elapsedSec ?? 0} 秒，失误 ${room.mistakes} 次，误触 ${room.misTouch} 次，成功泄压 ${room.vents} 次，断电 ${room.blackouts} 次，捣乱鬼出场 ${room.impCount} 次`,
-    '玩家统计：',
+    `对局结果：${room.result?.victory ? '跃迁胜利' : '炸船失败'}，评级：${room.result?.rating ?? 'F'}，剩余血量：${room.result?.finalHealth ?? room.shipHealth}%，耗时：${room.result?.elapsedSec ?? room.elapsedSec}秒`,
+    '以下是脱敏后的聚合统计，不含玩家昵称、规则答案或原始日志：',
     ...playerLines,
-    '关键事件日志：',
-    ...(keyLogs.length > 0 ? keyLogs : ['无特殊失误事件']),
+    `同步时间差：${syncSpreadMs}ms（三人按下同步按钮的平均间隔）`,
+    `关键事件类型计数：${keyEvents || '无'}`,
     '',
-    '请严格输出如下 JSON（不要包含 Markdown 代码块或任何额外解释）：',
-    '{"headline":"20字以内毒舌船长总评","shipFate":"40字以内飞船结局幽默描述","awards":[{"role":"radar|operator|manual","playerName":"玩家昵称","title":"4-6字趣味称号","roast":"30字以内结合真实操作数据的毒舌吐槽"}]}',
+    '请严格输出如下 JSON（不要包含 Markdown 代码块或任何额外解释；奖项顺序和 role 必须与上面岗位一致）：',
+    `{"headline":"${MAX_HEADLINE_LENGTH}字以内毒舌船长总评","shipFate":"${MAX_SHIP_FATE_LENGTH}字以内飞船结局幽默描述","awards":[{"role":"radar|operator|manual","title":"${MAX_AWARD_TITLE_LENGTH}字以内趣味称号","roast":"${MAX_AWARD_ROAST_LENGTH}字以内结合聚合数据的毒舌吐槽"}]}`,
   ].join('\n');
 }
 
@@ -183,6 +296,13 @@ export async function generateBattleReport(
   let timer: NodeJS.Timeout | undefined;
 
   try {
+    const client = new OpenAI({
+      apiKey,
+      baseURL,
+      timeout: timeoutMs,
+      maxRetries: 0,
+    });
+
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
@@ -190,21 +310,14 @@ export async function generateBattleReport(
       }, timeoutMs);
     });
 
-    // 直接用 fetch 打 OpenAI 兼容接口，不引 SDK —— 省掉上百个传递依赖，
-    // 部署环境不允许拉某些包时也能装得上。
-    const requestPromise = fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
+    const completionPromise = client.chat.completions.create(
+      {
         model,
         messages: [
           {
             role: 'system',
             content:
-              '你是二手星际破船“拼夕夕号”的毒舌AI船长。请根据3名船员的真实战绩生成幽默搞笑的“塑料友谊战报”，必须严格返回合法 JSON 对象，为每位船员颁发1个趣味称号和1句结合真实数据的吐槽。',
+              '你是二手星际破船“拼夕夕号”的毒舌AI船长。请根据3名船员的脱敏聚合战绩生成幽默搞笑的“塑料友谊战报”，必须严格返回合法 JSON 对象，为每位船员颁发1个趣味称号和1句结合真实数据的吐槽。不要虚构输入里没有的玩家昵称或事件。',
           },
           {
             role: 'user',
@@ -214,23 +327,17 @@ export async function generateBattleReport(
         response_format: { type: 'json_object' },
         temperature: 0.8,
         max_tokens: 500,
-      }),
-      signal: controller.signal,
-    }).then(async (res) => {
-      if (!res.ok) throw new Error(`LLM HTTP ${res.status}`);
-      return (await res.json()) as {
-        choices?: { message?: { content?: string | null } }[];
-      };
-    });
+      },
+      { signal: controller.signal },
+    );
 
-    const completion = await Promise.race([requestPromise, timeoutPromise]);
-    const content = completion.choices?.[0]?.message?.content;
+    const completion = await Promise.race([completionPromise, timeoutPromise]);
+    const content = completion.choices[0]?.message?.content;
     if (!content) {
       return buildFallbackReport(room);
     }
 
-    const validated = parseAndValidateReport(content, room);
-    return validated ?? buildFallbackReport(room);
+    return parseAndValidateReport(content, room);
   } catch {
     return buildFallbackReport(room);
   } finally {

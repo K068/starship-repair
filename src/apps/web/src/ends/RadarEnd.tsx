@@ -1,121 +1,176 @@
-import type { ClientRoomView } from '@starship/shared';
-import { EmgButton, Gauge, Lamp, RoleLine, VentHud } from '../ui.tsx';
-import { SYM_SVG, remainSec } from '../meta.ts';
+import type { ClientActiveCrisis, ClientRoomView } from '@starship/shared';
+import { EmgButton, RoleLine, VentHud } from '../ui.tsx';
+import { COLOR_LABEL, ICON_LABEL, iconSvg, remainSec } from '../meta.ts';
 
 interface Props {
   view: ClientRoomView;
-  onVentPress: () => void;
-  onVentRelease: () => void;
+  onDenoise: () => void;
+  onStabilize: () => void;
+  onSyncPress: () => void;
+  onSyncRelease: () => void;
 }
 
 /**
- * A · 监控雷达员。
+ * A · 监控雷达员.
  *
- * 只读 + 一个泄压钮。布局照 demo 原版：双仪表 → 两盏警报灯 + 左右阀回显 → 警报牌。
- * 看得见符号，看不见任何可操作的控件 —— 只能靠嘴把符号报给队友。
+ * Reads the fault board aloud and owns two skills: clearing radar noise and
+ * buying time with emergency stabilisation. No panel controls here.
  */
-export function RadarEnd({ view, onVentPress, onVentRelease }: Props) {
-  const playing = view.phase === 'PLAYING';
-  const inGap = view.holdUntil > 0;
-  const left = remainSec(view.stepDeadlineAt, view.serverNow);
-  const low = playing && !inGap && left < view.stepDurSec * 0.35;
-  const ventStep = view.sym === 'vent' && !inGap;
-  const barPct = playing && !inGap ? (left / Math.max(1, view.stepDurSec)) * 100 : 0;
-
-  const title = !playing
-    ? view.phase === 'WAVE_CLEAR'
-      ? '本波解除'
-      : '准备'
-    : inGap
-      ? '下一波…'
-      : view.waveTitle;
-
-  const ventMsg =
-    view.vent.status === 'desync'
-      ? '误差超限 · <b>松手重按</b>'
-      : `压力 <b>${Math.round(view.pressure)}%</b> · 别爆管`;
+export function RadarEnd({ view, onDenoise, onStabilize, onSyncPress, onSyncRelease }: Props) {
+  const inGame = view.phase === 'PLAYING' || view.phase === 'SYNC_RELEASE';
+  const crisis = pickPriority(view.activeCrises);
+  const left = crisis ? remainSec(crisis.deadlineAt, view.serverNow) : 0;
+  const noisy = view.radarNoiseLevel > 0;
+  const calibrating = crisis?.kind === 'calibration';
+  const holding = view.syncWindow?.holdingPlayerIds.includes(view.selfClientId) ?? false;
 
   return (
     <>
       <VentHud
-        show={ventStep}
+        show={view.phase === 'SYNC_RELEASE' && !!view.syncWindow}
         dots={[
-          { k: 'A', on: view.emg.radar },
-          { k: 'B', on: view.emg.operator },
-          { k: 'C', on: view.emg.manual },
+          { k: 'A', on: isRoleHolding(view, 'radar') },
+          { k: 'B', on: isRoleHolding(view, 'operator') },
+          { k: 'C', on: isRoleHolding(view, 'manual') },
         ]}
         self="A"
         message={
-          view.vent.status === 'desync'
-            ? `三端误差 <b>${((view.vent.diffMs ?? 0) / 1000).toFixed(2)}s</b> 超限 · 松手重按`
-            : `还差 <b>${3 - view.vent.holdingCount}</b> 端 · 一起按住别松`
+          view.syncWindow?.isFinalWarp
+            ? '终极曲速点火 · 三人一起按住'
+            : '紧急同步泄压 · 三人一起按住'
         }
-        progress={view.vent.progress}
-        desync={view.vent.status === 'desync'}
+        progress={view.syncWindow?.progress ?? 0}
       />
 
-      <RoleLine role="radar" note="纯展示 · 只负责报符号" />
+      <RoleLine role="radar" note="只负责把警报喊给队友" />
 
-      {/* 双仪表 */}
-      <div className="row">
-        <Gauge label="压力" value={view.pressure} danger={80} />
-        <Gauge label="流量" value={view.flow} danger={101} />
-      </div>
-
-      {/* 两盏警报灯 + 左右阀回显 */}
-      <div className="row" style={{ alignItems: 'stretch', gap: 10 }}>
-        <LeverEcho label="左阀 · 回显" pos={view.leverEcho?.leverL ?? 'down'} />
-        <div className="col" style={{ justifyContent: 'space-around', alignItems: 'center' }}>
-          <Lamp tone="r" on={low || view.pressure >= 80} />
-          <Lamp tone="y" on={view.phase === 'WAVE_CLEAR'} />
-        </div>
-        <LeverEcho label="右阀 · 回显" pos={view.leverEcho?.leverR ?? 'up'} />
-      </div>
-
-      {/* 警报牌：只有 A 看得到符号 */}
-      <div className="sign">
+      {/* The fault board. Snow hides it until the radar officer clears the noise. */}
+      <div className={`sign${noisy ? ' noisy' : ''}`}>
         <div className="cap">故障警报</div>
-        <div className="title">{title}</div>
-        <div
-          className="sym"
-          data-sym={view.sym ?? ''}
-          dangerouslySetInnerHTML={{ __html: view.sym ? SYM_SVG[view.sym] : '' }}
-        />
-        <div className={`cd${playing && !inGap && left < 4 ? ' low' : ''}`}>
-          {playing && !inGap ? left.toFixed(1) : '--.-'}
-        </div>
-        <div className="vent" dangerouslySetInnerHTML={{ __html: ventStep ? ventMsg : '' }} />
-        <div className="bar">
-          <i className={left < 4 ? 'low' : ''} style={{ width: `${barPct}%` }} />
-        </div>
+        {crisis ? (
+          <>
+            <div className="title">
+              {crisis.callSign}
+              {crisis.isPriority ? ' · 先报这条' : ''}
+            </div>
+            {crisis.branch ? (
+              <div className="tiny" style={{ opacity: 0.85 }}>
+                {crisis.branch.label}
+              </div>
+            ) : null}
+            <div className="sym">
+              {crisis.kind === 'calibration' ? (
+                <span className="small">曲速压力盲调</span>
+              ) : (
+                <span
+                  dangerouslySetInnerHTML={{
+                    __html: iconSvg(crisis.visualCue.icon, crisis.visualCue.waveColor, 96),
+                  }}
+                />
+              )}
+            </div>
+            {crisis.kind !== 'calibration' ? (
+              <div className="tiny">
+                {COLOR_LABEL[crisis.visualCue.waveColor]}波 · {ICON_LABEL[crisis.visualCue.icon]}
+              </div>
+            ) : null}
+            <div className={`cd${left < 4 ? ' low' : ''}`}>{left.toFixed(1)}</div>
+            <div className="bar">
+              <i
+                className={left < 4 ? 'low' : ''}
+                style={{ width: `${Math.max(0, Math.min(100, (left / 18) * 100))}%` }}
+              />
+            </div>
+          </>
+        ) : (
+          <div className="title small">{inGame ? '警报清空' : '待机'}</div>
+        )}
       </div>
+
+      {/* A second fault can run at the same time in acts 3 and 4. */}
+      {view.activeCrises.length > 1 ? (
+        <div className="plate">
+          <div className="strong small">同时还有</div>
+          {view.activeCrises
+            .filter((item) => item.crisisId !== crisis?.crisisId)
+            .map((item) => (
+              <div key={item.crisisId} className="row between" style={{ marginTop: 6 }}>
+                <span className="tag hl">{item.callSign}</span>
+                {item.kind === 'calibration' ? (
+                  <span className="small">曲速压力盲调</span>
+                ) : (
+                  <>
+                    <span dangerouslySetInnerHTML={{ __html: iconSvg(item.visualCue.icon, item.visualCue.waveColor, 28) }} />
+                    <span className="tiny">
+                      {COLOR_LABEL[item.visualCue.waveColor]}波 · {ICON_LABEL[item.visualCue.icon]}
+                    </span>
+                  </>
+                )}
+                <span className={`tag${remainSec(item.deadlineAt, view.serverNow) < 4 ? ' red' : ''}`}>
+                  {remainSec(item.deadlineAt, view.serverNow).toFixed(1)}s
+                </span>
+              </div>
+            ))}
+        </div>
+      ) : null}
 
       <div className="tiny muted center">
-        把上面这个符号大声报给队友，你碰不到任何开关
+        {noisy
+          ? '雷达被雪花干扰，先点「去噪」才能看清警报'
+          : calibrating
+            ? '指挥 B 左右调压，把压力表稳定在目标区间'
+            : '把代号、颜色和图标大声报给队友，你碰不到任何开关'}
       </div>
 
+      {/* Radar skills */}
+      <div className="row" style={{ gap: 8 }}>
+        <button
+          type="button"
+          className={`btn grow${noisy ? '' : ' ghost'}`}
+          disabled={!inGame || !noisy}
+          onClick={onDenoise}
+        >
+          📡 去噪{noisy ? `（干扰 ${view.radarNoiseLevel}%）` : ''}
+        </button>
+        <button
+          type="button"
+          className="btn ghost grow"
+          disabled={
+            !inGame ||
+            crisis === null ||
+            view.sharedPower < 20 ||
+            (view.radarStabilizeCooldownUntil ?? 0) > view.serverNow
+          }
+          onClick={onStabilize}
+        >
+          🛡️ 紧急稳压
+          {view.radarStabilizeCooldownUntil && view.radarStabilizeCooldownUntil > view.serverNow
+            ? `（冷却 ${Math.ceil(remainSec(view.radarStabilizeCooldownUntil, view.serverNow))}s）`
+            : ''}
+        </button>
+      </div>
+
+      {/* All three hold together during a sync window. */}
       <EmgButton
-        on={ventStep}
-        down={view.emg.radar}
-        onPress={onVentPress}
-        onRelease={onVentRelease}
+        on={view.phase === 'SYNC_RELEASE' && !!view.syncWindow}
+        down={holding}
+        label={view.syncWindow?.isFinalWarp ? '按住点火' : '按住泄压'}
+        onPress={onSyncPress}
+        onRelease={onSyncRelease}
       />
     </>
   );
 }
 
-/** 左右阀回显：B 动了阀门，A 这边能看到它现在的朝上 / 朝下 */
-function LeverEcho({ label, pos }: { label: string; pos: 'up' | 'down' }) {
-  return (
-    <div className="plate leverbox">
-      <i className="screw s tl" />
-      <i className="screw s tr" />
-      <div className="slot" />
-      <div className={`lever ${pos}`}>
-        <div className="knob" />
-        <div className="stem" />
-      </div>
-      <div className="cap">{label}</div>
-    </div>
-  );
+/** The line to call out first: the one whose deadline is earliest. */
+export function pickPriority(crises: ClientActiveCrisis[]): ClientActiveCrisis | null {
+  if (crises.length === 0) return null;
+  return crises.reduce((first, item) => (item.deadlineAt < first.deadlineAt ? item : first));
 }
+
+function isRoleHolding(view: ClientRoomView, role: 'radar' | 'operator' | 'manual'): boolean {
+  const player = view.players.find((p) => p.role === role);
+  return player ? view.syncWindow?.holdingPlayerIds.includes(player.clientId) ?? false : false;
+}
+
+export { remainSec };

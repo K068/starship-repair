@@ -1,5 +1,5 @@
 /**
- * 音频引擎：背景音乐 + 操作音效。全部 WebAudio 实时合成，零音频文件。
+ * 音频引擎：背景音乐 + 操作音效。操作手感音用 WebAudio 实时合成，对局警报音用现成音效文件（public/sfx）。
  *
  * 分两条总线：
  *   bgmBus —— 背景音乐，默认压得很低（0.12），不抢人声喊话
@@ -7,6 +7,8 @@
  *
  * 浏览器禁止无手势自动播放，所以音乐在第一次点击 / 按键时才启动。
  */
+
+import type { SfxType } from '@starship/shared';
 
 /* ───────── 上下文与总线 ───────── */
 
@@ -258,57 +260,86 @@ export function playLocal(type: LocalSfx): void {
 
 /* ───────── 服务端下发的音效 ───────── */
 
+/**
+ * Sounds the server broadcasts during a match. Six of them are library files
+ * (Kenney, CC0, see public/sfx/LICENSE-Kenney.txt). `click` stays silent on
+ * purpose: the server sends it for every correct step to every player.
+ */
 export function playServer(type: string): void {
   try {
     switch (type) {
-      case 'click':
-        // 静默：点击反馈交给画面按压动画
-        break;
-      case 'tick':
-        // 静默：每步开始都响，玩家没碰也出声，最招人烦的就是它
-        break;
-      case 'ok':
-        // 极轻的一声闷响，只作为「这步对了」的确认，不抢操作音
-        tone({ f: 196, f2: 147, d: 0.09, type: 'sine', gain: 0.05 });
-        break;
-      case 'alarm':
-        tone({ f: 330, d: 0.14, type: 'sine', gain: 0.045 });
-        break;
       case 'error':
-        navigator.vibrate?.([120, 40, 120]);
-        impact(0.75, 0.55);
-        tone({ f: 190, f2: 110, d: 0.2, type: 'sawtooth', gain: 0.12, lp: 1200 });
-        break;
       case 'blackout':
-        navigator.vibrate?.([160, 60, 160]);
-        clank(0.6, 0.9);
-        tone({ f: 130, f2: 34, d: 0.4, type: 'sawtooth', gain: 0.18, lp: 700 });
-        break;
-      case 'vent_ok':
-        impact(0.9, 0.75);
-        noise({ d: 0.4, gain: 0.1, filter: 'highpass', freq: 3000 });
-        tone({ f: 392, d: 0.2, type: 'sine', gain: 0.08, at: 0.1 });
-        break;
-      case 'imp':
-        // 捣乱鬼：两声低沉的下行，音调压到不刺耳
-        tone({ f: 220, d: 0.1, type: 'triangle', gain: 0.06, lp: 1400 });
-        tone({ f: 165, d: 0.16, type: 'triangle', gain: 0.06, lp: 1200, at: 0.1 });
-        break;
-      case 'victory':
-        [392, 494, 587, 784].forEach((f, i) =>
-          tone({ f, d: i === 3 ? 0.4 : 0.12, type: 'sine', gain: 0.09, at: i * 0.11 }),
-        );
-        break;
       case 'explosion':
-        navigator.vibrate?.([200, 80, 200]);
-        impact(1.2, 0.45);
-        noise({ d: 0.7, gain: 0.2, filter: 'lowpass', freq: 380 });
-        tone({ f: 70, f2: 24, d: 0.6, type: 'sawtooth', gain: 0.18, lp: 400 });
+        navigator.vibrate?.([160, 60, 160]);
+        playFile(type as SfxType);
+        break;
+      case 'click':
+        break;
+      default:
+        if (type in SFX_FILES) playFile(type as SfxType);
         break;
     }
   } catch {
     // 静默失败
   }
+}
+
+/* ───────── 现成音效文件 ───────── */
+
+const SFX_FILES: Record<SfxType, string> = {
+  click: '/sfx/click.ogg',
+  alarm: '/sfx/alarm.ogg',
+  error: '/sfx/error.ogg',
+  blackout: '/sfx/blackout.ogg',
+  sync_ok: '/sfx/sync_ok.ogg',
+  victory: '/sfx/victory.ogg',
+  explosion: '/sfx/explosion.ogg',
+};
+
+/** Loudness per sound: the source files are normalised to different levels. */
+const SFX_GAIN: Record<SfxType, number> = {
+  click: 0.5,
+  alarm: 0.55,
+  error: 0.6,
+  blackout: 0.7,
+  sync_ok: 0.6,
+  victory: 0.7,
+  explosion: 0.85,
+};
+
+const audioBuffers = new Map<SfxType, AudioBuffer>();
+
+export function preloadSfx(): Promise<void> {
+  const c = ensure();
+  if (!c) return Promise.resolve();
+  const load = async (type: SfxType) => {
+    if (audioBuffers.has(type)) return;
+    try {
+      const response = await fetch(SFX_FILES[type]);
+      if (!response.ok) return;
+      // decodeAudioData detaches the buffer, so read it after checking the status.
+      const decoded = await c.decodeAudioData(await response.arrayBuffer());
+      audioBuffers.set(type, decoded);
+    } catch {
+      // A missing sound falls back to silence; the game is still playable.
+    }
+  };
+  return Promise.all((Object.keys(SFX_FILES) as SfxType[]).map(load)).then(() => undefined);
+}
+
+function playFile(type: SfxType): void {
+  const buffer = audioBuffers.get(type);
+  const c = buffer ? ensure() : null;
+  const bus = sfxBus ?? master;
+  if (!c || !bus || !buffer) return;
+  const source = c.createBufferSource();
+  const gain = c.createGain();
+  source.buffer = buffer;
+  gain.gain.value = SFX_GAIN[type];
+  source.connect(gain);
+  gain.connect(bus);
+  source.start();
 }
 
 /* ───────── 背景音乐 ─────────
@@ -495,6 +526,7 @@ export function installUiSound(): void {
     'pointerdown',
     () => {
       if (!bgmOn && wantBgm) startBgm(bgmMode);
+      void preloadSfx();
     },
     true,
   );
