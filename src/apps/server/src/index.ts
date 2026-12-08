@@ -41,8 +41,10 @@ const GAME_TIME_SCALE = Number(process.env.GAME_TIME_SCALE || 1);
 const TRTC_SDK_APP_ID = Number(process.env.TRTC_SDK_APP_ID || 0);
 const TRTC_SECRET_KEY = String(process.env.TRTC_SECRET_KEY || '');
 const VOICE_ENABLED = Number.isInteger(TRTC_SDK_APP_ID) && TRTC_SDK_APP_ID > 0 && TRTC_SECRET_KEY.length > 0;
-/** 凭证有效期：一局 90 秒，给 2 小时足够覆盖大厅等待 + 多局连玩 */
+/** 凭证有效期：一局 90 秒，给 2 小时足够覆盖一局 + 结算页复盘 */
 const VOICE_SIG_EXPIRE_SEC = 7200;
+/** 只有这些阶段才签发语音凭证：大厅 / 准备阶段不进频道，避免白烧时长 */
+const VOICE_PHASES: ReadonlyArray<RoomState['phase']> = ['PLAYING', 'WAVE_CLEAR', 'RESULT'];
 
 const fastify = Fastify({ logger: true });
 const roomManager = new RoomManager();
@@ -383,6 +385,14 @@ io.on('connection', (socket) => {
       const player = room.players.find((p) => p.socketId === socket.id && p.isConnected);
       if (!player) {
         reply({ enabled: true, ok: false, reason: 'PLAYER_NOT_FOUND' });
+        return;
+      }
+
+      // 只在对局中发凭证：进了频道就在烧时长（纯语音 1 分钟扣 1 分钟额度），
+      // 大厅等人 / 准备阶段挂着三台手机纯属白烧。
+      // 结算页保留，方便复盘吐槽；回到大厅或重开一局前前端会退频道。
+      if (!VOICE_PHASES.includes(room.phase)) {
+        reply({ enabled: true, ok: false, reason: 'NOT_IN_GAME' });
         return;
       }
 

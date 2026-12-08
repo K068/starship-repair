@@ -61,6 +61,14 @@ let kickedHandler: (() => void) | null = null;
 let enterHandler: ((ev: any) => void) | null = null;
 let exitHandler: ((ev: any) => void) | null = null;
 let currentCreds: VoiceCredentials | null = null;
+/**
+ * 进房序号。joinVoice 内部有多个 await（加载 37MB SDK 可能要几秒），
+ * 期间如果调用方已经要求退出（回大厅 / 离开房间），等 await 回来后
+ * 必须放弃后续动作，否则会留下一个"幽灵进房"——客户端在频道里，
+ * 但状态是 idle、按钮也不显示，永久白烧时长。
+ * leaveVoice 递增序号即可作废所有进行中的 joinVoice。
+ */
+let joinSeq = 0;
 
 function emit(): void {
   const snapshot: VoiceStatus = {
@@ -111,12 +119,45 @@ function friendlyError(err: any): string {
 /** 加载 SDK（带缓存，已加载过就不再拉） */
 async function loadSdk(): Promise<any> {
   if (TRTCClass) return TRTCClass;
+
   const mod: any = await import('trtc-sdk-v5');
-  TRTCClass = mod.default ?? mod.TRTC ?? mod;
-  if (!TRTCClass || typeof TRTCClass.isSupported !== 'function') {
-    throw new Error('TRTC SDK 加载异常');
+
+  // trtc-sdk-v5 是 CJS/UMD 打包，Vite 压缩后导出名会变成混淆字段，
+  // 实测结构是 mod.t.default（两层嵌套），且工厂方法叫 create 而不是 createClient。
+  // 所以不能假设固定路径 —— 逐层展开找「有 create 或 createClient 的那个」。
+  const seen = new Set<unknown>();
+  const queue: unknown[] = [mod, (globalThis as any)?.TRTC];
+  const candidates: unknown[] = [];
+
+  while (queue.length > 0 && candidates.length < 40) {
+    const cur = queue.shift();
+    if (!cur || seen.has(cur)) continue;
+    seen.add(cur);
+    if (typeof cur !== 'object' && typeof cur !== 'function') continue;
+    candidates.push(cur);
+    for (const key of Object.getOwnPropertyNames(cur)) {
+      if (key === 'prototype' || key === 'caller' || key === 'arguments') continue;
+      let val: unknown;
+      try {
+        val = (cur as any)[key];
+      } catch {
+        continue;
+      }
+      if (val && (typeof val === 'object' || typeof val === 'function') && !seen.has(val)) {
+        queue.push(val);
+      }
+    }
   }
-  return TRTCClass;
+
+  for (const c of candidates) {
+    const obj = c as any;
+    if (typeof obj?.create === 'function' || typeof obj?.createClient === 'function') {
+      TRTCClass = obj;
+      return TRTCClass;
+    }
+  }
+
+  throw new Error('TRTC SDK 加载异常：找不到 create / createClient');
 }
 
 function clearSpeakingTimers(): void {
@@ -189,21 +230,39 @@ function bindEvents(trtc: any): void {
     patch({ state: 'error', reason: '语音连接被断开' });
   };
 
-  client.on(trtc.EVENT.AUDIO_VOLUME, volumeHandler);
-  client.on(trtc.EVENT.REMOTE_USER_ENTER, enterHandler);
-  client.on(trtc.EVENT.REMOTE_USER_EXIT, exitHandler);
-  client.on(trtc.EVENT.ERROR, errorHandler);
-  client.on(trtc.EVENT.KICKED_OUT, kickedHandler);
+  // 事件名从 SDK 的 EVENT 表取；压缩后若取不到就用官方固定字面量兜底。
+  const EV = trtc?.EVENT ?? {};
+  const E = {
+    AUDIO_VOLUME: EV.AUDIO_VOLUME ?? 'audio-volume',
+    REMOTE_USER_ENTER: EV.REMOTE_USER_ENTER ?? 'remote-user-enter',
+    REMOTE_USER_EXIT: EV.REMOTE_USER_EXIT ?? 'remote-user-exit',
+    ERROR: EV.ERROR ?? 'error',
+    KICKED_OUT: EV.KICKED_OUT ?? 'kicked-out',
+  };
+
+  client.on(E.AUDIO_VOLUME, volumeHandler);
+  client.on(E.REMOTE_USER_ENTER, enterHandler);
+  client.on(E.REMOTE_USER_EXIT, exitHandler);
+  client.on(E.ERROR, errorHandler);
+  client.on(E.KICKED_OUT, kickedHandler);
 }
 
 function unbindEvents(trtc: any): void {
   if (!client) return;
+  const EV = trtc?.EVENT ?? {};
+  const E = {
+    AUDIO_VOLUME: EV.AUDIO_VOLUME ?? 'audio-volume',
+    REMOTE_USER_ENTER: EV.REMOTE_USER_ENTER ?? 'remote-user-enter',
+    REMOTE_USER_EXIT: EV.REMOTE_USER_EXIT ?? 'remote-user-exit',
+    ERROR: EV.ERROR ?? 'error',
+    KICKED_OUT: EV.KICKED_OUT ?? 'kicked-out',
+  };
   try {
-    if (volumeHandler) client.off(trtc.EVENT.AUDIO_VOLUME, volumeHandler);
-    if (enterHandler) client.off(trtc.EVENT.REMOTE_USER_ENTER, enterHandler);
-    if (exitHandler) client.off(trtc.EVENT.REMOTE_USER_EXIT, exitHandler);
-    if (errorHandler) client.off(trtc.EVENT.ERROR, errorHandler);
-    if (kickedHandler) client.off(trtc.EVENT.KICKED_OUT, kickedHandler);
+    if (volumeHandler) client.off(E.AUDIO_VOLUME, volumeHandler);
+    if (enterHandler) client.off(E.REMOTE_USER_ENTER, enterHandler);
+    if (exitHandler) client.off(E.REMOTE_USER_EXIT, exitHandler);
+    if (errorHandler) client.off(E.ERROR, errorHandler);
+    if (kickedHandler) client.off(E.KICKED_OUT, kickedHandler);
   } catch {
     // SDK 已销毁时 off 会抛，忽略
   }
@@ -219,28 +278,64 @@ function unbindEvents(trtc: any): void {
  * 失败时把状态置为 unsupported / error 并返回 false，绝不抛给调用方。
  */
 export async function joinVoice(creds: VoiceCredentials): Promise<boolean> {
-  if (status.state === 'loading') return false;
-  if (client && currentCreds?.voiceRoomId === creds.voiceRoomId) return true;
+  // 已经在同一个语音房间里且状态正常：不重复进（幂等）
+  if (
+    client &&
+    currentCreds?.voiceRoomId === creds.voiceRoomId &&
+    (status.state === 'ready' || status.state === 'speaking')
+  ) {
+    return true;
+  }
 
-  // 换房间：先把旧的退干净
-  if (client) await leaveVoice();
+  const mySeq = ++joinSeq;
+  let staleLogged = false;
+  const stale = (): boolean => {
+    const isStale = mySeq !== joinSeq;
+    if (isStale && !staleLogged) {
+      staleLogged = true;
+      console.info('[voice] 放弃过期的进房请求（已退房/回大厅）');
+    }
+    return isStale;
+  };
+
+  // 换房间：先把旧的退干净（用内部 teardown，不递增序号，否则会把自己作废）
+  if (client) await teardown();
 
   patch({ state: 'loading', reason: undefined, speakingIds: [], speakingCount: 0, remoteCount: 0 });
   currentCreds = creds;
 
   try {
     const TRTC = await loadSdk();
+    if (stale()) return false;
 
-    // 能力检测：iOS 微信 < 14.3 这类环境拉流可以、推流不行
-    const supported = await TRTC.isSupported();
-    if (!supported) {
-      patch({ state: 'unsupported', reason: '当前浏览器不支持语音' });
-      currentCreds = null;
-      return false;
+    // 能力检测：iOS 微信 < 14.3 这类环境拉流可以、推流不行。
+    // isSupported 是静态方法，但压缩后可能挂在别处，找不到就跳过（不阻断进房）。
+    try {
+      if (typeof TRTC.isSupported === 'function') {
+        const supported = await TRTC.isSupported();
+        if (stale()) return false;
+        if (!supported) {
+          patch({ state: 'unsupported', reason: '当前浏览器不支持语音' });
+          currentCreds = null;
+          return false;
+        }
+      }
+    } catch (err) {
+      console.warn('[voice] isSupported 检测异常，继续尝试进房:', err);
     }
 
-    client = TRTC.createClient({ mode: 'rtc', useStringRoomId: false });
+    // SDK 工厂方法在 5.x 里叫 create（4.x 叫 createClient），两个都试
+    const create = typeof TRTC.create === 'function' ? TRTC.create.bind(TRTC)
+      : typeof TRTC.createClient === 'function' ? TRTC.createClient.bind(TRTC)
+      : null;
+    if (!create) throw new Error('TRTC SDK 缺少 create 方法');
+
+    client = create({ mode: 'rtc', useStringRoomId: false });
     bindEvents(TRTC);
+    if (stale()) {
+      await teardown();
+      return false;
+    }
 
     await client.enterRoom({
       sdkAppId: creds.sdkAppId,
@@ -250,6 +345,10 @@ export async function joinVoice(creds: VoiceCredentials): Promise<boolean> {
       autoReceiveAudio: true,
       autoReceiveVideo: false,
     });
+    if (stale()) {
+      await teardown();
+      return false;
+    }
 
     // 只开音频；mute:'microphone' = 关麦但保留音量检测，
     // 这样即使自己静音也能让队友看到"谁在说话"
@@ -263,14 +362,21 @@ export async function joinVoice(creds: VoiceCredentials): Promise<boolean> {
         autoGainControl: true,
       },
     });
+    if (stale()) {
+      await teardown();
+      return false;
+    }
 
     // 每秒回调一次音量，用于"谁在说话"指示
     client.enableAudioVolumeEvaluation?.(1000);
 
     remoteUsers.clear();
     patch({ state: 'ready', remoteCount: 0, speakingIds: [], speakingCount: 0 });
+    console.info('[voice] 已进频道', creds.voiceRoomId);
     return true;
   } catch (err) {
+    // 把原始异常打出来，否则线上排查只能看到「语音启动失败」四个字
+    console.warn('[voice] joinVoice failed:', err);
     const msg = friendlyError(err);
     const unsupported = /不支持/.test(msg);
     try {
@@ -282,6 +388,11 @@ export async function joinVoice(creds: VoiceCredentials): Promise<boolean> {
     }
     client = null;
     currentCreds = null;
+    if (stale()) {
+      // 已经是过期请求：调用方早就要求退出了，别把状态改成 error 吓人
+      await teardown();
+      return false;
+    }
     patch({ state: unsupported ? 'unsupported' : 'error', reason: msg });
     return false;
   }
@@ -302,7 +413,8 @@ export async function toggleMic(): Promise<VoiceState> {
   return status.state;
 }
 
-export async function leaveVoice(): Promise<void> {
+/** 真正退出频道并清干净本地状态（不动作废序号，供 joinVoice 内部换房复用） */
+async function teardown(): Promise<void> {
   clearSpeakingTimers();
   remoteUsers.clear();
   if (client) {
@@ -324,6 +436,16 @@ export async function leaveVoice(): Promise<void> {
     remoteCount: 0,
   };
   emit();
+}
+
+export async function leaveVoice(): Promise<void> {
+  // 递增序号：作废所有还在 await 中的 joinVoice，防止"幽灵进房"继续白烧时长
+  joinSeq++;
+  // 本来就不在频道里（client 还没建出来、状态也不是 loading）就别白跑一趟：
+  // 退房 / 断线 / effect 重跑会多次调用到这里，每次都 emit 会让订阅者白白重渲染
+  if (!client && status.state === 'idle') return;
+  await teardown();
+  console.info('[voice] 已退出频道');
 }
 
 /** 页面卸载 / 切后台时的兜底清理 */
