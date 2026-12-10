@@ -56,23 +56,73 @@ export const CONTROL_ICONS: readonly ControlIcon[] = [
   'triangle',
 ] as const;
 
+/**
+ * Radar-only cipher vocabulary. These colours and shapes never appear on B's
+ * console, so A's call sign cannot be pressed directly — C's handbook is the
+ * only place where a cue is paired with the control B must touch.
+ */
+export type CueColor = 'orange' | 'purple' | 'teal' | 'pink';
+
+export const CUE_COLORS: readonly CueColor[] = ['orange', 'purple', 'teal', 'pink'] as const;
+
+export type CueIcon =
+  | 'circle'
+  | 'square'
+  | 'diamond'
+  | 'plus'
+  | 'crescent'
+  | 'hexagon'
+  | 'ring'
+  | 'chevron';
+
+export const CUE_ICONS: readonly CueIcon[] = [
+  'circle',
+  'square',
+  'diamond',
+  'plus',
+  'crescent',
+  'hexagon',
+  'ring',
+  'chevron',
+] as const;
+
 export type ControlType = 'button' | 'toggle' | 'valve';
 
-export const CONTROL_TYPES: readonly ControlType[] = ['button', 'toggle', 'valve'] as const;
+export const CONTROL_TYPES: readonly ControlType[] = [
+  'button',
+  'toggle',
+  'valve',
+] as const;
 
-export type ActionType = 'tap' | 'double_tap' | 'toggle_on' | 'rotate_cw';
+export type ActionType =
+  | 'tap'
+  | 'double_tap'
+  | 'toggle_on'
+  | 'toggle_off'
+  | 'rotate_cw'
+  | 'rotate_ccw';
 
 export const ACTION_TYPES: readonly ActionType[] = [
   'tap',
   'double_tap',
   'toggle_on',
+  'toggle_off',
   'rotate_cw',
+  'rotate_ccw',
 ] as const;
 
+/** What each kind of control can physically do. */
 export const VALID_ACTIONS_BY_CONTROL_TYPE: Record<ControlType, readonly ActionType[]> = {
   button: ['tap', 'double_tap'],
-  toggle: ['toggle_on'],
-  valve: ['rotate_cw'],
+  toggle: ['toggle_on', 'toggle_off'],
+  valve: ['rotate_cw', 'rotate_ccw'],
+};
+
+/** The console is 8 keys cut from one mold: 4 plain keys, 2 switches, 2 knobs. */
+export const CONTROL_TYPE_COUNTS: Readonly<Record<ControlType, number>> = {
+  button: 4,
+  toggle: 2,
+  valve: 2,
 };
 
 export type ManualCategory = 'engine' | 'life_support' | 'circuit';
@@ -90,12 +140,7 @@ export type RuleConditionType =
 
 export type CrisisKind = 'sequence' | 'calibration';
 
-export type GamePhase =
-  | 'LOBBY'
-  | 'BRIEFING'
-  | 'PLAYING'
-  | 'SYNC_RELEASE'
-  | 'RESULT';
+export type GamePhase = 'LOBBY' | 'BRIEFING' | 'PLAYING' | 'RESULT';
 
 export type GameAct = 1 | 2 | 3 | 4;
 
@@ -120,14 +165,16 @@ export interface PlayerStats {
   correctOps: number;
   wrongOps: number;
   blackoutsCaused: number;
-  syncHoldCount: number;
-  syncDelayTotalMs: number;
-  syncDelayAvgMs: number;
+  /** Emergencies this player was assigned and finished. */
+  emergenciesDone: number;
+  emergenciesFailed: number;
+  /** Crew-wide emergencies (the final ignition) this player took part in. */
+  crewEmergenciesDone: number;
+  crewEmergenciesFailed: number;
   crisisTimeouts: number;
-  successfulSyncs: number;
-  missedSyncs: number;
   /** Role-specific contributions, so A/C are measured by more than B's key presses. */
-  radarAnnouncements: number;
+  radarReports: number;
+  radarCorrections: number;
   radarDenoise: number;
   radarStabilize: number;
   manualLookups: number;
@@ -143,7 +190,8 @@ export interface Player {
   isReady: boolean;
   isBot: boolean;
   isConnected: boolean;
-  isHoldingSync: boolean;
+  /** The player is holding the emergency handle right now. */
+  isHoldingEmergency: boolean;
   stats: PlayerStats;
 }
 
@@ -156,12 +204,15 @@ export interface ControlItem {
   icon: ControlIcon;
   controlType: ControlType;
   position: number;
-  state?: 'idle' | 'on';
+  /** Toggle position: unknown until first moved. */
+  state?: 'idle' | 'on' | 'off';
 }
 
 export interface CrisisVisualCue {
-  icon: ControlIcon;
-  waveColor: ControlColor;
+  /** Radar cipher symbol; deliberately disjoint from every ControlIcon. */
+  icon: CueIcon;
+  /** Radar cipher colour; deliberately disjoint from every ControlColor. */
+  waveColor: CueColor;
   gaugeLabel: string;
   gaugeLevel: 'low' | 'mid' | 'high' | 'critical';
 }
@@ -207,6 +258,11 @@ export interface ManualRule {
   corruptedSteps?: CrisisStep[];
 }
 
+/**
+ * The handbook page C receives. It deliberately carries no live fault state:
+ * no active branch, no call sign, no step progress, no deadline. A must report
+ * the cue and the branch; C finds the line by cue and reads it.
+ */
 export interface ClientManualRule {
   ruleId: string;
   ruleNumber: number;
@@ -215,16 +271,6 @@ export interface ClientManualRule {
   visualCue: CrisisVisualCue;
   steps: CrisisStep[];
   condition?: RuleCondition;
-  activeBranch?: RuleBranchEvaluation;
-  /** Call signs and step progress for currently active crises on this rule. */
-  activeFaults: Array<{
-    crisisId: string;
-    callSign: 'ALPHA' | 'BRAVO';
-    currentStepIndex: number;
-    totalSteps: number;
-    /** When set, C can prioritize the line closest to timing out. */
-    deadlineAt: number;
-  }>;
 }
 
 export interface CalibrationData {
@@ -262,6 +308,10 @@ export interface ActiveCrisis {
   startedAt: number;
   deadlineAt: number;
   damageOnFail: number;
+  /** False until the radar reports it, or someone completes its first step. */
+  reported: boolean;
+  /** True once the radar has broadcast the true first step of a tampered line. */
+  corrected: boolean;
   branch?: RuleBranchEvaluation;
   calibration?: CalibrationData;
 }
@@ -279,6 +329,12 @@ export interface ClientActiveCrisis {
   damageOnFail: number;
   /** True when this line has the earliest deadline among concurrent faults. */
   isPriority?: boolean;
+  /** False until the radar reports it; a report is what tells the rest of the crew which line this is. */
+  reported?: boolean;
+  /** True when this fault's handbook line has been tampered with; radar only. */
+  tampered?: boolean;
+  /** True when the radar has broadcast the true first step for a tampered handbook. */
+  corrected?: boolean;
   branch?: RuleBranchEvaluation;
   calibration?: CalibrationData;
 }
@@ -300,18 +356,32 @@ export interface RadarAlert {
   targetRuleNumber?: number;
 }
 
-export interface SyncWindow {
-  active: boolean;
-  syncIndex: 1 | 2 | 3;
-  isFinalWarp: boolean;
-  requiredHoldMs: number;
-  baseRequiredHoldMs: number;
+/** Mid-match directives that appear while faults keep ticking, plus the final ignition. */
+export type EmergencyKind = 'HOLD' | 'TAPS' | 'CODE' | 'IGNITION';
+
+export interface EmergencyEvent {
+  id: string;
+  kind: EmergencyKind;
   startedAt: number;
   deadlineAt: number;
-  holdingPlayerIds: string[];
+  damageOnFail: number;
+  /** Role that must hold or tap. */
+  targetRole?: PlayerRole;
+  /** Role whose screen shows the code, and the role that must key it in. */
+  holderRole?: PlayerRole;
+  entererRole?: PlayerRole;
+  code?: ControlColor[];
+  /** The holder has passed the code on; the enterer's screen may now show it. */
+  codeAnnounced: boolean;
+  /** Colours keyed in so far. */
+  entered: ControlColor[];
+  requiredTaps: number;
+  tapsDone: number;
+  requiredHoldMs: number;
   holdAccumulatedMs: number;
   progress: number;
-  damageOnFail: number;
+  /** Ignition only: key in the code first, then everyone holds. */
+  stage: 'code' | 'hold';
 }
 
 export type ActionLogType =
@@ -326,10 +396,12 @@ export type ActionLogType =
   | 'MANUAL_CRANK'
   | 'BLACKOUT_TRIGGERED'
   | 'DISRUPT_TRIGGERED'
-  | 'SYNC_START'
-  | 'SYNC_HOLD'
-  | 'SYNC_SUCCESS'
-  | 'SYNC_FAIL'
+  | 'EMERGENCY_START'
+  | 'EMERGENCY_HOLD'
+  | 'EMERGENCY_SUCCESS'
+  | 'EMERGENCY_FAIL'
+  | 'RADAR_REPORT'
+  | 'RADAR_CORRECTION'
   | 'GAME_END';
 
 export interface ActionLog {
@@ -400,7 +472,7 @@ export interface RoomState {
   activeCrises: ActiveCrisis[];
   activeDisrupt: DisruptEvent | null;
   radarAlerts: RadarAlert[];
-  syncWindow: SyncWindow | null;
+  emergency: EmergencyEvent | null;
   actionLogs: ActionLog[];
   result: GameResult | null;
   createdAt: number;
@@ -442,7 +514,8 @@ export interface ClientRoomView {
   operatorCalibration: ClientOperatorCalibration | null;
   activeDisrupt: DisruptEvent | null;
   radarAlerts: RadarAlert[];
-  syncWindow: SyncWindow | null;
+  /** The code is blanked unless this player may see it. */
+  emergency: EmergencyEvent | null;
   actionLogs: ActionLog[];
   result: GameResult | null;
   serverNow: number;

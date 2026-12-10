@@ -164,24 +164,47 @@ function noise(o: NoiseOpts): void {
 }
 
 /**
- * 「重击」三件套 —— 力量感的来源。
- *   瞬态：极短的高频噪声，给出「咔」的冲击
- *   躯体：快速下潜的正弦低频，给出「咚」的分量
- *   余响：带通噪声尾巴，给出空间感
+ * v4 的键是硬塑料，不是电影里的爆炸。
+ * 默认声音只有一层干燥的「嗒」：高频噪声给出接触，短促三角波给出塑料感。
  */
-function impact(power = 1, pitch = 1): void {
-  noise({ d: 0.02, gain: 0.55 * power, filter: 'highpass', freq: 2600 });
-  tone({ f: 165 * pitch, f2: 46 * pitch, d: 0.15, type: 'sine', gain: 0.95 * power });
-  tone({ f: 92 * pitch, f2: 38 * pitch, d: 0.22, type: 'triangle', gain: 0.5 * power });
-  noise({ d: 0.12, gain: 0.18 * power, filter: 'bandpass', freq: 900, q: 0.8 });
+function tick(power = 1, pitch = 1, at = 0): void {
+  noise({ d: 0.012, gain: 0.18 * power, filter: 'highpass', freq: 3000 * pitch, at });
+  tone({
+    f: 1900 * pitch,
+    f2: 1150 * pitch,
+    d: 0.026,
+    type: 'triangle',
+    gain: 0.05 * power,
+    at,
+  });
 }
 
-/** 机械「咔哒」：金属撞击感 */
-function clank(pitch = 1, power = 1): void {
-  noise({ d: 0.014, gain: 0.5 * power, filter: 'highpass', freq: 3200 });
-  tone({ f: 880 * pitch, f2: 310 * pitch, d: 0.06, type: 'square', gain: 0.2 * power, lp: 2400 });
-  tone({ f: 140 * pitch, f2: 52 * pitch, d: 0.18, type: 'sine', gain: 0.85 * power });
-  noise({ d: 0.1, gain: 0.14 * power, filter: 'bandpass', freq: 1700, q: 2 });
+/** 键面下面的短促琴身，只给一点重量，不抢人声。 */
+function body(power = 1, pitch = 1, at = 0): void {
+  tone({
+    f: 185 * pitch,
+    f2: 108 * pitch,
+    d: 0.06,
+    type: 'sine',
+    gain: 0.12 * power,
+    at,
+    lp: 850,
+  });
+}
+
+/** 开关：一声干脆的塑料「咔哒」，带一点壳体回响。 */
+function clack(power = 1, pitch = 1): void {
+  tick(power, pitch);
+  noise({ d: 0.032, gain: 0.11 * power, filter: 'bandpass', freq: 1450 * pitch, q: 1.2 });
+  body(0.85 * power, pitch);
+  tick(0.32 * power, 1.22 * pitch, 0.038);
+}
+
+/** 只有应急泄压这种动作才允许出现的重击。 */
+function impact(power = 1, pitch = 1): void {
+  tick(power, pitch);
+  body(1.5 * power, pitch);
+  noise({ d: 0.09, gain: 0.12 * power, filter: 'lowpass', freq: 380 });
 }
 
 /* ───────── 操作音效 ───────── */
@@ -204,53 +227,56 @@ export function playLocal(type: LocalSfx): void {
   try {
     switch (type) {
       case 'ui':
-        impact(0.42, 1.5);
-        tone({ f: 620, f2: 420, d: 0.05, type: 'triangle', gain: 0.06 });
+        tick(0.65, 1.5);
+        body(0.35, 1.5);
         break;
       case 'uiBack':
-        impact(0.32, 1.2);
-        tone({ f: 420, f2: 260, d: 0.07, type: 'triangle', gain: 0.05 });
+        tick(0.45, 0.95);
+        body(0.3, 0.95);
         break;
       case 'ready':
-        impact(0.7);
-        tone({ f: 523, d: 0.09, type: 'triangle', gain: 0.14 });
-        tone({ f: 784, d: 0.14, type: 'triangle', gain: 0.14, at: 0.08 });
+        tick(0.4, 1.1);
+        tone({ f: 523.25, d: 0.16, type: 'triangle', gain: 0.09, attack: 0.012 });
+        tone({ f: 783.99, d: 0.22, type: 'triangle', gain: 0.09, attack: 0.012, at: 0.1 });
         break;
       case 'ignite':
-        impact(1.1, 0.7);
-        noise({ d: 0.5, gain: 0.16, filter: 'lowpass', freq: 500, at: 0.05 });
-        tone({ f: 60, f2: 180, d: 0.5, type: 'sawtooth', gain: 0.12, lp: 900, at: 0.05 });
+        tick(1, 0.8);
+        noise({ d: 0.55, gain: 0.1, filter: 'lowpass', freq: 360, at: 0.04 });
+        tone({ f: 55, f2: 130, d: 0.6, type: 'triangle', gain: 0.12, lp: 600, at: 0.04 });
+        tone({ f: 110, f2: 260, d: 0.5, type: 'sine', gain: 0.05, at: 0.06 });
         break;
       case 'lever':
-        clank(0.9, 1.35);
-        impact(1.15, 0.8);
+        clack(1.05, 0.85);
+        body(1.1, 0.8);
         break;
       case 'slider':
         // 拖动过程完全静音：手指每秒移动几十次，刻度音会连成一片噪音。
         // 反馈交给松手时的 sliderCommit。
         break;
       case 'sliderCommit':
-        clank(1.1, 1);
+        clack(0.7, 1.15);
         break;
       case 'cable':
-        clank(1.3, 1.1);
-        tone({ f: 1400, f2: 260, d: 0.11, type: 'sawtooth', gain: 0.09, lp: 3000 });
+        tick(1, 1.35);
+        noise({ d: 0.08, gain: 0.1, filter: 'bandpass', freq: 2200, q: 1.8, at: 0.01 });
+        tone({ f: 900, f2: 260, d: 0.07, type: 'triangle', gain: 0.06 });
         break;
       case 'power':
-        clank(0.7, 0.9);
-        tone({ f: 90, f2: 40, d: 0.2, type: 'sawtooth', gain: 0.16, lp: 600 });
+        clack(0.8, 0.7);
+        tone({ f: 65, d: 0.2, type: 'sine', gain: 0.08, attack: 0.01 });
         break;
       case 'emgDown':
-        impact(1.0, 0.62);
-        tone({ f: 70, d: 0.18, type: 'sawtooth', gain: 0.1, lp: 500, attack: 0.01 });
+        impact(1.1, 0.62);
         break;
       case 'emgUp':
-        impact(0.4, 1.2);
+        tick(0.4, 1.15);
+        body(0.5, 1.1);
         break;
       case 'flip':
-        noise({ d: 0.16, gain: 0.4, filter: 'bandpass', freq: 3200, q: 0.6 });
-        noise({ d: 0.05, gain: 0.45, filter: 'highpass', freq: 4000, at: 0.11 });
-        tone({ f: 190, f2: 90, d: 0.1, type: 'sine', gain: 0.35 });
+        // 纸页：两段柔和的带通噪声，没有低频闷响。
+        noise({ d: 0.13, gain: 0.16, filter: 'bandpass', freq: 2600, q: 0.5 });
+        noise({ d: 0.06, gain: 0.11, filter: 'highpass', freq: 3600, at: 0.08 });
+        tone({ f: 240, f2: 165, d: 0.06, type: 'sine', gain: 0.05 });
         break;
     }
   } catch {
@@ -406,7 +432,7 @@ function scheduleBar(from: number, to: number): void {
     const chord = CHORDS[idx];
     for (const f of chord) {
       tone({
-        f, d: BAR * 1.15, type: 'sawtooth', gain: 0.07, attack: BAR * 0.3, at: t, bus: 'bgm', lp: 1100,
+        f, d: BAR * 1.15, type: 'sawtooth', gain: 0.055, attack: BAR * 0.3, at: t, bus: 'bgm', lp: 950,
       });
     }
     // 根音低音，稳住底盘
@@ -419,12 +445,12 @@ function scheduleBar(from: number, to: number): void {
       for (let b = 0; b < 2; b++) {
         const at = t + b * BEAT * 2;
         if (at >= to) break;
-        tone({ f: 82, f2: 55, d: 0.22, type: 'sine', gain: 0.16, at, bus: 'bgm' });
+        tone({ f: 82, f2: 55, d: 0.22, type: 'sine', gain: 0.1, at, bus: 'bgm' });
       }
     }
   }
 
-  // 号角动机：锯齿波 + 低通 + 颤音，接近铜管。
+  // 号角动机：三角波 + 低通 + 很浅的颤音，像远处的铜管而不是合成器。
   // 只在对局和结算出现；大厅只留铺底和弦，否则等人时一直有旋律在耳朵里转。
   if (bgmMode === 'lobby') return;
   for (const note of FANFARE) {
@@ -432,9 +458,9 @@ function scheduleBar(from: number, to: number): void {
     if (abs < from || abs >= to) continue;
     const d = note.beats * BEAT * 0.92;
     tone({
-      f: note.f, d, type: 'sawtooth', gain: 0.055, attack: 0.06, at: abs, bus: 'bgm', lp: 1400, vib: 4,
+      f: note.f, d, type: 'triangle', gain: 0.05, attack: 0.08, at: abs, bus: 'bgm', lp: 1500, vib: 2.2,
     });
-    tone({ f: note.f / 2, d, type: 'triangle', gain: 0.035, attack: 0.08, at: abs, bus: 'bgm' });
+    tone({ f: note.f / 2, d, type: 'sine', gain: 0.03, attack: 0.1, at: abs, bus: 'bgm' });
   }
 }
 

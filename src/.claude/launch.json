@@ -1,0 +1,15 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "starship-unified",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "PORT=3103 pnpm --filter server start"
+      ],
+      "port": 3103,
+      "url": "http://localhost:3103"
+    }
+  ]
+}

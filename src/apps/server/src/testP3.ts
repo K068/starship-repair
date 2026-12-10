@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {
-  GAME_DURATION_SEC,
   type PlayerRole,
   type RoomState,
 } from '@starship/shared';
 import { computeRatingForRoom, GameEngine } from './gameEngine.js';
 import { createInitialStats, RoomManager } from './roomManager.js';
+import type { MatchPlan } from './ruleGenerator.js';
 import { buildUserPrompt } from './aiService.js';
 
 /**
@@ -22,7 +22,18 @@ interface Fixture {
   manager: RoomManager;
 }
 
-function makeFixture(): Fixture {
+/** No surprises: one fault at a time, no directives, and a long clock. */
+const QUIET_PLAN: MatchPlan = {
+  actStarts: [40, 70, 100],
+  calibrationAt: [],
+  disrupts: [],
+  emergencies: [],
+  ignitionAtSec: 115,
+  crisisTimeoutMs: [60000, 60000, 60000, 60000],
+  crisisSteps: [1, 1, 1, 1],
+};
+
+function makeFixture(plan?: MatchPlan): Fixture {
   const manager = new RoomManager();
   const { room } = manager.createRoom('a', 'radar-name', 's-a', 'radar');
   manager.joinRoom(room.roomId, 'b', 'operator-name', 's-b', 'operator');
@@ -33,7 +44,7 @@ function makeFixture(): Fixture {
       onStateChanged: () => undefined,
       onSfxTrigger: () => undefined,
     },
-    { timeScale: 20 },
+    { timeScale: 20, plan },
   );
   for (const player of room.players) {
     player.isReady = true;
@@ -65,18 +76,25 @@ async function runSilently(fixture: Fixture, stopWhen: () => boolean, label: str
   }
 }
 
-/* 0. Two quick plain taps on one button count as the manual's "连按 2 次". */
 async function testDoubleTapMerging(): Promise<void> {
-  const { room, engine } = makeFixture();
+  const { room, engine } = makeFixture(QUIET_PLAN);
   try {
     engine.startGame(room.roomId, 'a', true);
+    await until(() => room.activeCrises.length > 0, 'first crisis');
     const crisis = room.activeCrises[0];
     const button = room.panelControls.find((control) => control.controlType === 'button')!;
     const operator = room.players.find((p) => p.role === 'operator')!;
+    const doubleStep = {
+      controlId: button.id,
+      color: button.color,
+      icon: button.icon,
+      controlType: 'button' as const,
+      actionType: 'double_tap' as const,
+    };
 
     // 1) A lone tap on a double-tap step is held back for a moment, then costs.
-    crisis.steps[0].actionType = 'double_tap';
-    crisis.steps[0].controlId = button.id;
+    crisis.steps = [doubleStep];
+    crisis.currentStepIndex = 0;
     engine.handleOperateControl(room.roomId, 'b', button.id, 'tap');
     assert.equal(room.lastOperationFeedback, null, 'The first tap of a pair must not be judged');
     assert.equal(operator.stats.wrongOps, 0);
@@ -84,7 +102,7 @@ async function testDoubleTapMerging(): Promise<void> {
     // which keeps recovering while the match runs.
     await until(() => operator.stats.wrongOps === 1, 'lone tap settles as a mistake');
     assert.ok(
-      room.actionLogs.some((log) => log.type === 'OP_WRONG' && log.detail.includes('电力 -25')),
+      room.actionLogs.some((log) => log.type === 'OP_WRONG' && log.detail.includes('电力 -20')),
       'A settled lone tap costs the usual power',
     );
 
@@ -100,8 +118,7 @@ async function testDoubleTapMerging(): Promise<void> {
     await until(() => room.activeCrises.length > 0, 'a fresh crisis');
     const fresh = room.activeCrises[0];
     fresh.currentStepIndex = 0;
-    fresh.steps[0].actionType = 'tap';
-    fresh.steps[0].controlId = button.id;
+    fresh.steps = [{ ...doubleStep, actionType: 'tap' }];
     engine.handleOperateControl(room.roomId, 'b', button.id, 'tap');
     assert.equal(fresh.currentStepIndex, 1, 'A plain tap step completes at once');
   } finally {
@@ -124,38 +141,40 @@ async function testCrisisTimeout(): Promise<void> {
   console.log('[p3] Crisis timeout passed');
 }
 
-/* 2. Nobody warps at the end of the 120s clock. */
-async function testWarpTimeout(): Promise<void> {
+/* 2. An idle crew never wins: the finale does not run itself. */
+async function testIdleCrewLoses(): Promise<void> {
   const { room, engine } = makeFixture();
   try {
     engine.startGame(room.roomId, 'a', true);
-    // An idle crew explodes long before 120s; keep the hull up to reach the clock.
-    await until(
-      () => {
-        room.shipHealth = 100;
-        return room.phase === 'RESULT';
-      },
-      'match end',
-    );
+    // An idle crew would explode long before the finale; keep the hull up to get there.
+    await until(() => {
+      room.shipHealth = 100;
+      return room.phase === 'RESULT';
+    }, 'match end');
     assert.equal(room.result?.victory, false);
-    assert.equal(room.result?.reason, '倒计时结束未能完成曲速点火，飞船漂流解体！');
-    assert.equal(room.elapsedSec, GAME_DURATION_SEC);
+    assert.ok(
+      room.result?.reason.includes('点火') || room.result?.reason.includes('超时'),
+      'An idle crew loses to the ignition or the clock',
+    );
+    assert.ok(room.elapsedSec >= 60, 'The match runs most of its length before it ends');
   } finally {
     engine.stopAll();
   }
-  console.log('[p3] 120s warp timeout passed');
+  console.log('[p3] Idle crew cannot win passed');
 }
 
 /* 3. A wrong operation with 5 hull left ends the game. */
 async function testShipExploded(): Promise<void> {
-  const { room, engine } = makeFixture();
+  const { room, engine } = makeFixture(QUIET_PLAN);
   try {
     engine.startGame(room.roomId, 'a', true);
     await until(() => room.activeCrises.length > 0, 'first crisis');
     room.shipHealth = 5;
     const expected = room.activeCrises[0].steps[0];
+    const original = room.panelControls.find((control) => control.id === expected.controlId)!;
+    // Same kind of control: every kind of control only accepts its own actions.
     const other = room.panelControls.find(
-      (control) => control.id !== expected.controlId,
+      (control) => control.controlType === original.controlType && control.id !== original.id,
     )!;
     engine.handleOperateControl(room.roomId, 'b', other.id, expected.actionType);
     assert.equal(room.phase, 'RESULT');
@@ -167,21 +186,51 @@ async function testShipExploded(): Promise<void> {
   console.log('[p3] Ship exploded passed');
 }
 
-/* 4. Holding the sync button alone cannot pass the window. */
-async function testSyncFailure(): Promise<void> {
-  const { room, engine } = makeFixture();
+/* 4. Directives: one nobody answers costs hull; one answered in time pays out.
+ *    The crew's real faults keep ticking throughout, so the board stays calm here. */
+const EMERGENCY_PLAN: MatchPlan = {
+  ...QUIET_PLAN,
+  emergencies: [{ atSec: 2, kind: 'HOLD', targetRole: 'operator', holderRole: 'radar' }],
+};
+
+async function testEmergencyTimeout(): Promise<void> {
+  const { room, engine } = makeFixture(EMERGENCY_PLAN);
   try {
     engine.startGame(room.roomId, 'a', true);
-    await until(() => room.phase === 'SYNC_RELEASE', 'first sync window');
+    await until(() => room.emergency?.kind === 'HOLD', 'a directive');
+    assert.equal(room.emergency?.targetRole, 'operator');
     const hullBefore = room.shipHealth;
-    engine.handleSyncHoldStart(room.roomId, 'b');
-    await until(() => room.phase === 'PLAYING', 'sync window to close');
-    assert.equal(room.players[0].stats.missedSyncs, 1);
-    assert.equal(hullBefore - room.shipHealth, 20, 'First failed sync costs 20 hull');
+    await until(() => room.emergency === null, 'directive to expire');
+    assert.equal(room.shipHealth, hullBefore - 10, 'A missed directive costs 10 hull');
+    assert.equal(
+      room.players.find((p) => p.role === 'operator')!.stats.emergenciesFailed,
+      1,
+      'The named player carries the miss',
+    );
   } finally {
     engine.stopAll();
   }
-  console.log('[p3] Sync failure passed');
+  console.log('[p3] Directive timeout passed');
+}
+
+async function testEmergencyHold(): Promise<void> {
+  const { room, engine } = makeFixture(EMERGENCY_PLAN);
+  try {
+    engine.startGame(room.roomId, 'a', true);
+    await until(() => room.emergency?.kind === 'HOLD', 'a directive');
+    const hullBefore = room.shipHealth;
+    engine.handleEmergencyHoldStart(room.roomId, 'b');
+    await until(() => room.emergency === null, 'the hold to complete');
+    assert.equal(room.shipHealth, hullBefore, 'A directive answered in time costs nothing');
+    assert.equal(
+      room.players.find((p) => p.role === 'operator')!.stats.emergenciesDone,
+      1,
+      'The named player gets the credit',
+    );
+  } finally {
+    engine.stopAll();
+  }
+  console.log('[p3] Directive hold passed');
 }
 
 /* 5. A player who drops mid-match can reclaim the same seat. */
@@ -208,19 +257,19 @@ function testReconnect(): void {
 
 /* 6. Wrong operations drain power, cut the handbook, and cost the operator stats. */
 async function testWrongOperation(): Promise<void> {
-  const { room, engine } = makeFixture();
+  const { room, engine } = makeFixture(QUIET_PLAN);
   try {
     engine.startGame(room.roomId, 'a', true);
     await until(() => room.activeCrises.length > 0, 'first crisis');
     const expected = room.activeCrises[0].steps[0];
+    const original = room.panelControls.find((control) => control.id === expected.controlId)!;
     const other = room.panelControls.find(
-      (control) => control.id !== expected.controlId,
+      (control) => control.controlType === original.controlType && control.id !== original.id,
     )!;
-    const powerBefore = room.sharedPower;
     room.sharedPower = 40;
     engine.handleOperateControl(room.roomId, 'b', other.id, expected.actionType);
     assert.equal(room.shipHealth, 95);
-    assert.ok(room.sharedPower <= powerBefore - 24, 'Wrong op costs about 25 power');
+    assert.ok(room.sharedPower <= 20.5, 'A wrong op costs 20 power');
     assert.equal(room.manualBlackoutUntil === null, false, 'Low power blacks out the handbook');
     assert.equal(room.players.find((p) => p.role === 'operator')!.stats.wrongOps, 1);
   } finally {
@@ -237,17 +286,17 @@ function testRatingPenalties(): void {
   for (const player of room.players) {
     player.stats = {
       ...createInitialStats(),
-      radarAnnouncements: 3,
+      radarReports: 1,
       manualLookups: 3,
     };
   }
   assert.equal(computeRatingForRoom(room, true), 'S');
   const radar = room.players.find((p) => p.role === 'radar')!;
-  radar.stats.radarAnnouncements = 0;
+  radar.stats.radarReports = 0;
   radar.stats.radarDenoise = 0;
   radar.stats.radarStabilize = 0;
   assert.equal(computeRatingForRoom(room, true), 'A', 'An idle radar cannot earn S');
-  radar.stats.radarAnnouncements = 3;
+  radar.stats.radarReports = 1;
   const operator = room.players.find((p) => p.role === 'operator')!;
   operator.stats.wrongOps = 1;
   assert.equal(computeRatingForRoom(room, true), 'A', 'One wrong op costs two points');
@@ -261,18 +310,12 @@ function testRatingPenalties(): void {
   assert.equal(computeRatingForRoom(room, true), 'A');
   for (const player of room.players) {
     player.stats.crisisTimeouts = 0;
-    player.stats.missedSyncs = 1;
   }
-  // One missed sync costs 6 points; 100 - 6 is still an A, so start lower to see it.
-  room.shipHealth = 80;
-  for (const player of room.players) {
-    player.stats.missedSyncs = 0;
-  }
+  // Two missed directives cost ten points: 100 stays an A, 70 falls to a B.
+  operator.stats.emergenciesFailed = 2;
   assert.equal(computeRatingForRoom(room, true), 'A');
-  for (const player of room.players) {
-    player.stats.missedSyncs = 1;
-  }
-  assert.equal(computeRatingForRoom(room, true), 'B', 'One missed sync costs six points');
+  room.shipHealth = 70;
+  assert.equal(computeRatingForRoom(room, true), 'B', 'Missed directives reach the score');
   room.shipHealth = 40;
   assert.equal(computeRatingForRoom(room, true), 'C', 'Low hull earns C');
   assert.equal(computeRatingForRoom(room, false), 'F', 'A defeat is always F');
@@ -336,9 +379,10 @@ async function testHumanBotMixes(): Promise<void> {
 async function main(): Promise<void> {
   await testDoubleTapMerging();
   await testCrisisTimeout();
-  await testWarpTimeout();
+  await testIdleCrewLoses();
   await testShipExploded();
-  await testSyncFailure();
+  await testEmergencyTimeout();
+  await testEmergencyHold();
   testReconnect();
   await testWrongOperation();
   testRatingPenalties();

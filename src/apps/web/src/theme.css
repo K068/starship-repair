@@ -1590,16 +1590,7 @@ body {
   border-radius: 8px;
   background: rgba(255, 253, 245, 0.5);
   color: #2a2018;
-  transition:
-    opacity 0.2s,
-    border-color 0.2s;
-  opacity: 0.62;
-}
-.manual-rule.active {
   opacity: 1;
-  border-color: #b3261e;
-  background: rgba(255, 253, 245, 0.95);
-  box-shadow: 0 0 0 2px rgba(224, 53, 43, 0.28);
 }
 .mhead {
   display: flex;
@@ -1649,10 +1640,6 @@ body {
   font-size: 13px;
   color: #2a2018;
 }
-.msteps li.done {
-  opacity: 0.4;
-  text-decoration: line-through;
-}
 .msteps .muted {
   color: #5a4a32 !important;
 }
@@ -1686,4 +1673,322 @@ body {
   font-size: 12px;
   font-weight: 700;
   color: #d9dce2;
+}
+
+/* ---------- 应急指令面板（泄压 / 抢修 / 解码 / 曲速点火） ---------- */
+.emgpanel {
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-in);
+  background: linear-gradient(180deg, #3a1d1d, #261414);
+  color: #f2e9e3;
+  padding: 10px 12px;
+  box-shadow: 0 var(--sink) 0 #0d0e10;
+}
+.emgpanel.urgent {
+  border-color: var(--red);
+  animation: emgPulse 1s ease-in-out infinite;
+}
+@keyframes emgPulse {
+  50% {
+    box-shadow:
+      0 var(--sink) 0 #0d0e10,
+      0 0 18px rgba(224, 53, 43, 0.8);
+  }
+}
+.holdbtn {
+  display: grid;
+  place-items: center;
+  min-height: 64px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 14px;
+  background: radial-gradient(circle at 35% 28%, #ff7b70, var(--red) 60%, #7a1a14);
+  color: #fff;
+  font-weight: 900;
+  font-size: 18px;
+  letter-spacing: 3px;
+  box-shadow: 0 var(--sink) 0 #0d0e10;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+.holdbtn.off {
+  filter: grayscale(0.75) brightness(0.7);
+  cursor: not-allowed;
+}
+.holdbtn.down {
+  transform: translateY(var(--sink));
+  box-shadow:
+    0 0 0 #0d0e10,
+    0 0 22px rgba(255, 120, 100, 0.9);
+}
+.bigtap {
+  min-height: 56px;
+  font-size: 16px;
+}
+.codebar {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+.codebar i {
+  width: 40px;
+  height: 40px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 10px;
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25);
+}
+.codebar i.blank {
+  background: #1b1c20;
+  border-style: dashed;
+  border-color: #6b6e76;
+  box-shadow: none;
+}
+.codekeys {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+.codekey {
+  width: 52px;
+  height: 44px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 var(--sink) 0 #0d0e10;
+  cursor: pointer;
+}
+.codekey:active {
+  transform: translateY(var(--sink));
+  box-shadow: none;
+}
+.tag.green {
+  background: var(--green);
+  color: #0d0e10;
+  border-color: var(--ink);
+}
+
+/* ---------- 操作台 v2：按键 / 拨杆 / 旋阀 / 推杆 ---------- */
+.opgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.opcard {
+  border: var(--stroke) solid var(--ink);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--key) 14%, #202227);
+  box-shadow: 0 var(--sink) 0 #15161a;
+  padding: 6px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.opcard.off {
+  opacity: 0.55;
+}
+.ophead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.opicon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+}
+.opicon svg {
+  width: 30px;
+  height: 30px;
+}
+.opglyph {
+  font-size: 12px;
+  color: #c9ccd3;
+  font-weight: 900;
+  letter-spacing: 2px;
+}
+.opbtn {
+  align-self: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: var(--stroke) solid var(--ink);
+  background: radial-gradient(
+    circle at 35% 28%,
+    color-mix(in srgb, var(--key) 60%, #fff),
+    var(--key) 60%,
+    color-mix(in srgb, var(--key) 50%, #000)
+  );
+  box-shadow: 0 var(--sink) 0 #15161a;
+  cursor: pointer;
+}
+.opbtn i {
+  display: block;
+  width: 60%;
+  height: 60%;
+  margin: 20% auto;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.35);
+}
+.opbtn:active:not(:disabled) {
+  transform: translateY(var(--sink));
+  box-shadow: none;
+}
+.opbtn:disabled {
+  cursor: not-allowed;
+}
+.oplever {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.levellbl {
+  font-size: 11px;
+  font-weight: 800;
+  color: #e6e7ea;
+}
+.levellbl.dim {
+  opacity: 0.35;
+}
+.lever {
+  width: 40px;
+  height: 58px;
+  border-radius: 10px;
+  border: var(--stroke) solid var(--ink);
+  background: #15161a;
+  position: relative;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
+}
+.lever i {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--key);
+  border: 2px solid var(--ink);
+  transition: top 0.12s ease;
+  top: 30px;
+}
+.lever.on i {
+  top: 5px;
+}
+.lever:disabled {
+  cursor: not-allowed;
+}
+.opvalve {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.vside {
+  width: 30px;
+  height: 44px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 10px;
+  background: #2b2e34;
+  color: #e6e7ea;
+  font-size: 18px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.vside:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.vdial {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: var(--stroke) solid var(--ink);
+  background: radial-gradient(circle at 35% 30%, #f4f5f7, #b9bcc3 70%, #7c8088);
+  box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.25);
+}
+.vdial i {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 88%, var(--key) 88% 100%);
+  transition: transform 0.12s ease;
+}
+.vdial b {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.opslider {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.strack {
+  position: relative;
+  height: 22px;
+  border-radius: 11px;
+  border: var(--stroke) solid var(--ink);
+  background: #15161a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 3px;
+}
+.scap {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+}
+.shandle {
+  position: absolute;
+  top: -6px;
+  width: 26px;
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f4f5f7, #a9adb5);
+  border: var(--stroke) solid var(--ink);
+  box-shadow: 0 2px 0 #15161a;
+  transition: left 0.12s ease;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.shandle.left {
+  left: 18%;
+}
+.shandle.right {
+  left: 82%;
+}
+.sends {
+  display: flex;
+  gap: 6px;
+}
+.send {
+  flex: 1;
+  height: 26px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 8px;
+  background: #2b2e34;
+  color: #e6e7ea;
+  font-weight: 900;
+  cursor: pointer;
+}
+.send:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.radar-extra {
+  border-top: 1px dashed rgba(255, 255, 255, 0.18);
+  margin-top: 6px;
+  padding-top: 6px;
+}
+.lever.idle i {
+  top: 18px;
 }

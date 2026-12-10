@@ -1,19 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
-  MAX_OVERCLOCK_LEVEL,
   type ClientManualRule,
   type ClientRoomView,
+  type ControlColor,
   type ManualCategory,
 } from '@starship/shared';
-import { EmgButton, RoleLine, VentHud } from '../ui.tsx';
-import { ACTION_HINT, COLOR_LABEL, ICON_LABEL, iconSvg, remainSec } from '../meta.ts';
+import { EmergencyPanel, RoleLine } from '../ui.tsx';
+import {
+  ACTION_HINT,
+  COLOR_LABEL,
+  CUE_COLOR_LABEL,
+  CUE_ICON_LABEL,
+  cueIconSvg,
+  iconSvg,
+  remainSec,
+} from '../meta.ts';
 import { playLocal } from '../audio.ts';
 
 interface Props {
   view: ClientRoomView;
   onCrank: () => void;
-  onSyncPress: () => void;
-  onSyncRelease: () => void;
+  onEmergencyHoldStart: () => void;
+  onEmergencyHoldEnd: () => void;
+  onEmergencyTap: () => void;
+  onEmergencyCodeInput: (color: ControlColor) => void;
+  onEmergencyAnnounce: () => void;
 }
 
 const CATEGORY_META: Record<ManualCategory, { label: string; mark: string }> = {
@@ -27,98 +38,72 @@ const CATEGORIES: ManualCategory[] = ['engine', 'life_support', 'circuit'];
 /**
  * C · 残缺手册员.
  *
- * The handbook keeps the paper look and holds this match's shuffled rules.
- * A knows the fault's colour and icon; C finds that line here and reads the
- * steps to B. Active faults rise to the top of their page with a call sign.
+ * The handbook is a plain codebook: every line starts with the radar's cipher
+ * cue and continues with the console control + action B must use. Nothing is
+ * highlighted or tracked — if the book marked the live line, A would be
+ * unnecessary. A names the cue; C finds the line and reads it to B.
  */
-export function ManualEnd({ view, onCrank, onSyncPress, onSyncRelease }: Props) {
+export function ManualEnd({
+  view,
+  onCrank,
+  onEmergencyHoldStart,
+  onEmergencyHoldEnd,
+  onEmergencyTap,
+  onEmergencyCodeInput,
+  onEmergencyAnnounce,
+}: Props) {
   const blackoutLeft = Math.max(
     0,
     Math.ceil(remainSec(view.manualBlackoutUntil ?? 0, view.serverNow)),
   );
   const blackedOut = view.isManualBlackout;
-  const inGame = view.phase === 'PLAYING' || view.phase === 'SYNC_RELEASE';
+  const inGame = view.phase === 'PLAYING';
   const [page, setPage] = useState<ManualCategory>('engine');
 
-  // Jump to the page that holds the newest fault, so C does not hunt for it.
-  const lastFault = useRef<string | null>(null);
-  useEffect(() => {
-    const newest = view.manualRules.find((rule) => rule.activeFaults.length > 0);
-    if (newest && newest.ruleId !== lastFault.current) {
-      lastFault.current = newest.ruleId;
-      if (newest.category !== page) {
-        setPage(newest.category);
-        playLocal('flip');
-      }
-    }
-    if (!newest) lastFault.current = null;
-  }, [view.manualRules, page]);
-
   const rules = view.manualRules.filter((rule) => rule.category === page);
-  const sorted = [...rules].sort((a, b) => rank(b) - rank(a));
-  const overclock = Math.min(MAX_OVERCLOCK_LEVEL, view.overclockLevel);
 
   return (
     <>
-      <VentHud
-        show={view.phase === 'SYNC_RELEASE' && !!view.syncWindow}
-        dots={[
-          { k: 'A', on: isRoleHolding(view, 'radar') },
-          { k: 'B', on: isRoleHolding(view, 'operator') },
-          { k: 'C', on: isRoleHolding(view, 'manual') },
-        ]}
-        self="C"
-        message={
-          view.syncWindow?.isFinalWarp
-            ? '终极曲速点火 · 三人一起按住'
-            : '紧急同步泄压 · 三人一起按住'
-        }
-        progress={view.syncWindow?.progress ?? 0}
-      />
+      <RoleLine role="manual" note="A 的线索，只有你能翻译成 B 的控件" />
 
-      <RoleLine role="manual" note="规则只在你手上" />
+      <EmergencyPanel
+        view={view}
+        onHoldStart={onEmergencyHoldStart}
+        onHoldEnd={onEmergencyHoldEnd}
+        onTap={onEmergencyTap}
+        onCodeInput={onEmergencyCodeInput}
+        onAnnounce={onEmergencyAnnounce}
+      />
 
       {/* Page tabs, one per compartment */}
       <div className="row" style={{ gap: 6 }}>
-        {CATEGORIES.map((category) => {
-          const count = view.manualRules.filter(
-            (rule) => rule.category === category && rule.activeFaults.length > 0,
-          ).length;
-          return (
-            <button
-              key={category}
-              type="button"
-              className={`btn sm grow${page === category ? '' : ' ghost'}`}
-              onClick={() => {
-                if (page !== category) {
-                  setPage(category);
-                  playLocal('flip');
-                }
-              }}
-            >
-              {CATEGORY_META[category].mark} {CATEGORY_META[category].label}
-              {count > 0 ? ` · ${count} 处故障` : ''}
-            </button>
-          );
-        })}
+        {CATEGORIES.map((category) => (
+          <button
+            key={category}
+            type="button"
+            className={`btn sm grow${page === category ? '' : ' ghost'}`}
+            onClick={() => {
+              if (page !== category) {
+                setPage(category);
+                playLocal('flip');
+              }
+            }}
+          >
+            {CATEGORY_META[category].mark} {CATEGORY_META[category].label}
+          </button>
+        ))}
       </div>
 
       <div className="plate grow bookwrap">
         <div className="book">
           <div className="manual-list">
-            {sorted.map((rule) => (
-              <RuleLine key={rule.ruleId} rule={rule} serverNow={view.serverNow} />
+            {rules.map((rule) => (
+              <RuleLine key={rule.ruleId} rule={rule} />
             ))}
           </div>
-          <div className="note">
-            {blackedOut
-              ? ''
-              : overclock > 0
-                ? `✎ 超频 Lv.${overclock}：同步长按所需时间更短`
-                : '✎ 先问 A 故障的颜色和图标，再照着念给 B'}
-          </div>
+          <div className="note">✎ A 报线索，你报控件，B 动手</div>
           <div className="pg">
-            {CATEGORY_META[page].label} · {sorted.length} 条
+            {CATEGORY_META[page].label} · {rules.length} 条
           </div>
         </div>
 
@@ -137,106 +122,68 @@ export function ManualEnd({ view, onCrank, onSyncPress, onSyncRelease }: Props) 
       </div>
 
       <div className="tiny muted center">
-        把手册上的指令念给 B 听，你不知道现场出了什么故障
+        手册是唯一密码本；现场出了什么故障，只有 A 知道
       </div>
 
-      {/* Cranking restores the handbook early */}
-      <button
-        type="button"
-        className={`btn block${blackedOut ? '' : ' ghost'}`}
-        disabled={!inGame || !blackedOut}
-        onClick={onCrank}
-      >
-        {blackedOut ? '⚡ 狂点手摇发电' : '手摇发电 · 停电时可用'}
-      </button>
-
-      <EmgButton
-        on={view.phase === 'SYNC_RELEASE' && !!view.syncWindow}
-        down={isRoleHolding(view, 'manual')}
-        label={view.syncWindow?.isFinalWarp ? '按住点火' : '按住泄压'}
-        onPress={onSyncPress}
-        onRelease={onSyncRelease}
-      />
+      {/* Cranking restores the handbook early; only exists while the book is dark */}
+      {blackedOut && (
+        <button type="button" className="btn block" disabled={!inGame} onClick={onCrank}>
+          ⚡ 狂点手摇发电
+        </button>
+      )}
     </>
   );
 }
 
-/** True while the active fault on this rule runs the first (primary) step list. */
-function onPrimaryBranch(rule: ClientManualRule): boolean {
-  if (!rule.condition) return true;
-  return (rule.activeBranch?.branch ?? 'primary') === 'primary';
-}
-
-/** Active faults first, then by rule number. */
-function rank(rule: ClientManualRule): number {
-  if (rule.activeFaults.length === 0) return 0;
-  return 1000 - Math.min(...rule.activeFaults.map((fault) => fault.deadlineAt));
-}
-
-function RuleLine({ rule, serverNow }: { rule: ClientManualRule; serverNow: number }) {
-  const fault = rule.activeFaults[0];
-  const left = fault ? remainSec(fault.deadlineAt, serverNow) : 0;
-  const urgent = fault ? left < 4 : false;
-
+/** One plain handbook entry. No active markers, no progress, no call signs. */
+function RuleLine({ rule }: { rule: ClientManualRule }) {
   return (
-    <div className={`manual-rule${fault ? ' active' : ''}`}>
+    <div className="manual-rule">
       <div className="mhead">
         <span
-            className="mico"
-            dangerouslySetInnerHTML={{ __html: iconSvg(rule.visualCue.icon, rule.visualCue.waveColor, 30) }}
-          />
-        <span className="mwave">{COLOR_LABEL[rule.visualCue.waveColor]}波</span>
-        <span className="tiny muted">{ICON_LABEL[rule.visualCue.icon]}</span>
-        {fault && (
-          <span className={`tag${urgent ? ' red' : ' mtag'}`}>
-            {fault.callSign} · 第 {fault.currentStepIndex + 1}/{fault.totalSteps} 步
-             · {left.toFixed(1)}s
-          </span>
-        )}
+          className="mico"
+          dangerouslySetInnerHTML={{
+            __html: cueIconSvg(rule.visualCue.icon, rule.visualCue.waveColor, 30),
+          }}
+        />
+        <span className="mwave">
+          {CUE_COLOR_LABEL[rule.visualCue.waveColor]}
+          {CUE_ICON_LABEL[rule.visualCue.icon]}
+        </span>
       </div>
 
       {rule.condition ? (
         <div className="tiny mcond">
           若「{rule.condition.description}」走下面第一组，否则走第二组
-          {rule.activeBranch ? ` · 当前：${rule.activeBranch.label}` : ''}
         </div>
       ) : null}
 
       <div className="tiny muted" style={{ marginTop: 4 }}>
         {rule.condition ? '条件成立时：' : '操作步骤：'}
       </div>
-      <StepList
-        steps={rule.steps}
-        doneCount={onPrimaryBranch(rule) ? (fault?.currentStepIndex ?? 0) : 0}
-      />
+      <StepList steps={rule.steps} />
 
       {rule.condition ? (
         <>
           <div className="tiny muted" style={{ marginTop: 4 }}>
             条件不成立时：
           </div>
-          <StepList
-            steps={rule.condition.altSteps}
-            doneCount={onPrimaryBranch(rule) ? 0 : (fault?.currentStepIndex ?? 0)}
-          />
+          <StepList steps={rule.condition.altSteps} />
         </>
       ) : null}
     </div>
   );
 }
 
-function StepList({
-  steps,
-  doneCount = 0,
-}: {
-  steps: ClientManualRule['steps'];
-  doneCount?: number;
-}) {
+function StepList({ steps }: { steps: ClientManualRule['steps'] }) {
   return (
     <ol className="msteps">
       {steps.map((step, index) => (
-        <li key={index} className={index < doneCount ? 'done' : ''}>
-          <span className="msym" dangerouslySetInnerHTML={{ __html: iconSvg(step.icon, step.color, 22) }} />
+        <li key={index}>
+          <span
+            className="msym"
+            dangerouslySetInnerHTML={{ __html: iconSvg(step.icon, step.color, 22) }}
+          />
           <span className="tiny muted">{COLOR_LABEL[step.color]}</span>
           <span>[{ACTION_HINT[step.actionType]}]</span>
         </li>
@@ -244,14 +191,3 @@ function StepList({
     </ol>
   );
 }
-
-function isRoleHolding(
-  view: ClientRoomView,
-  role: 'radar' | 'operator' | 'manual',
-): boolean {
-  const player = view.players.find((p) => p.role === role);
-  return player
-    ? (view.syncWindow?.holdingPlayerIds.includes(player.clientId) ?? false)
-    : false;
-}
-

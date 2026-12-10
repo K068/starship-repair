@@ -44,7 +44,7 @@ const VOICE_ENABLED = Number.isInteger(TRTC_SDK_APP_ID) && TRTC_SDK_APP_ID > 0 &
 /** 凭证有效期：一局 120 秒，给 2 小时足够覆盖一局 + 结算页复盘 */
 const VOICE_SIG_EXPIRE_SEC = 7200;
 /** 只有这些阶段才签发语音凭证：大厅 / 准备阶段不进频道，避免白烧时长 */
-const VOICE_PHASES: ReadonlyArray<RoomState['phase']> = ['BRIEFING', 'PLAYING', 'SYNC_RELEASE', 'RESULT'];
+const VOICE_PHASES: ReadonlyArray<RoomState['phase']> = ['BRIEFING', 'PLAYING', 'RESULT'];
 
 const fastify = Fastify({ logger: true });
 const roomManager = new RoomManager();
@@ -470,19 +470,64 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on(SOCKET_EVENTS.GAME_SYNC_HOLD_START, (payload) => {
+  socket.on(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START, (payload) => {
     try {
       requireSocketBinding(socket, payload.roomId, payload.clientId);
-      gameEngine.handleSyncHoldStart(payload.roomId, payload.clientId);
+      gameEngine.handleEmergencyHoldStart(payload.roomId, payload.clientId);
     } catch (err) {
       emitSocketError(socket, err);
     }
   });
 
-  socket.on(SOCKET_EVENTS.GAME_SYNC_HOLD_END, (payload) => {
+  socket.on(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_END, (payload) => {
     try {
       requireSocketBinding(socket, payload.roomId, payload.clientId);
-      gameEngine.handleSyncHoldEnd(payload.roomId, payload.clientId);
+      gameEngine.handleEmergencyHoldEnd(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_EMERGENCY_TAP, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleEmergencyTap(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_EMERGENCY_CODE_INPUT, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleEmergencyCodeInput(payload.roomId, payload.clientId, payload.color);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_EMERGENCY_ANNOUNCE_CODE, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleEmergencyAnnounceCode(payload.roomId, payload.clientId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_RADAR_REPORT, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleRadarReport(payload.roomId, payload.clientId, payload.crisisId);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.GAME_RADAR_CORRECTION, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleRadarCorrection(payload.roomId, payload.clientId, payload.crisisId);
     } catch (err) {
       emitSocketError(socket, err);
     }

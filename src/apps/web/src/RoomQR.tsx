@@ -24,7 +24,7 @@ export function RoomQR({ roomId, size = 168 }: RoomQRProps) {
       width: size,
       margin: 2,
       errorCorrectionLevel: 'M',
-      color: { dark: '#0c0c0e', light: '#ffffff' },
+      color: { dark: '#0b0b0d', light: '#ffffff' },
     })
       .then(() => {
         if (!cancelled) setFailed(false);
@@ -40,28 +40,23 @@ export function RoomQR({ roomId, size = 168 }: RoomQRProps) {
 
   if (failed) {
     return (
-      <div className="text-[11px] text-slate-400">
-        二维码生成失败，请手动输入房间号 <span className="font-mono text-amber-400">{roomId}</span>
+      <div className="qrfail">
+        二维码生成失败，请手动输入房间号 <b>{roomId}</b>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col items-center gap-2">
-      <div
-        className="rounded-xl bg-white p-2 shadow-lg"
-        style={{ width: size + 16, height: size + 16 }}
-      >
-        <canvas ref={canvasRef} width={size} height={size} className="block" />
+    <div className="qr">
+      <div className="qrimg">
+        <canvas ref={canvasRef} width={size} height={size} />
       </div>
-      <div className="text-[11px] text-slate-400 text-center leading-snug">
+      <div className="qrcap">
         队友用手机扫这个码直接进房
-        <div className="font-mono text-[10px] text-slate-500 break-all mt-0.5">
-          {joinURL(roomId)}
-        </div>
+        <div className="qrurl">{joinURL(roomId)}</div>
       </div>
       {IN_WECHAT && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200 leading-snug max-w-[240px]">
+        <div className="qrnote">
           微信内置浏览器会拦截 http / 局域网地址。请点右上角「⋯」→「在浏览器打开」再扫码。
         </div>
       )}

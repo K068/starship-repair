@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
-import type { PlayerRole } from '@starship/shared';
-import { ROLE_META } from './meta.ts';
+import { useEffect, useRef, type ReactNode } from 'react';
+import type { ClientRoomView, ControlColor, PlayerRole } from '@starship/shared';
+import { COLOR_HEX, COLOR_LABEL, ROLE_META, remainSec } from './meta.ts';
 import { playLocal } from './audio.ts';
 
 /* ───────── 外壳（三端共用：描边 / 圆角 / 下沉阴影 + 四角螺丝 + 上下警示条） ───────── */
@@ -107,87 +107,237 @@ export function Gauge({ label, value, danger = 80 }: GaugeProps) {
   );
 }
 
-/* ───────── 紧急泄压钮 ─────────
-   三端各有一个，平时哑光锁死；泄压步到了才亮起并闪红圈。
-   按下 / 松手都上报服务端 —— 同步误差由服务端用接收时刻算，不信客户端时钟。 */
-export function EmgButton({
-  on,
-  down,
-  label = '按住泄压',
-  hint = '三人一起按住 · 松手会暂停进度',
-  onPress,
-  onRelease,
+/* ───────── 应急指令面板 ─────────
+   中途的泄压 / 抢修 / 解码指令，以及最后的曲速点火，都走这块面板。
+   谁该动手由服务端指定：按铃、连点、读口令或输密码，其他人只能盯进度。 */
+export function EmergencyPanel({
+  view,
+  onHoldStart,
+  onHoldEnd,
+  onTap,
+  onCodeInput,
+  onAnnounce,
 }: {
-  /** 现在能不能按（同步窗口进行中） */
-  on?: boolean;
-  /** 服务端认定的按下状态 */
-  down?: boolean;
-  label?: string;
-  /** 锁定时显示的第二行提示 */
-  hint?: string;
-  onPress?: () => void;
-  onRelease?: () => void;
+  view: ClientRoomView;
+  onHoldStart: () => void;
+  onHoldEnd: () => void;
+  onTap: () => void;
+  onCodeInput: (color: ControlColor) => void;
+  onAnnounce: () => void;
 }) {
-  const handle = (v: boolean) => {
-    if (!on) return;
-    if (v) {
-      playLocal('emgDown');
-      onPress?.();
-    } else {
-      playLocal('emgUp');
-      onRelease?.();
-    }
-  };
+  const event = view.emergency;
+  if (!event) return null;
+
+  const left = remainSec(event.deadlineAt, view.serverNow);
+  const self = view.selfRole;
+  const selfPlayer = view.players.find((p) => p.clientId === view.selfClientId);
+  const holding = selfPlayer?.isHoldingEmergency ?? false;
+  const urgent = left < 5;
+  const asHold = event.kind === 'HOLD' || event.stage === 'hold';
+  const isHolder = event.holderRole === self;
+  const isEnterer = event.entererRole === self;
+  const isTarget = event.targetRole === self;
+  const codeLength = event.code?.length ?? (event.kind === 'IGNITION' ? 4 : 3);
+
+  const title =
+    event.kind === 'IGNITION'
+      ? event.stage === 'code'
+        ? '曲速点火 · 输入密码'
+        : '曲速点火 · 全员按住'
+      : event.kind === 'HOLD'
+        ? '应急泄压指令'
+        : event.kind === 'TAPS'
+          ? '应急抢修指令'
+          : '应急解码指令';
+
+  let hint = '';
+  if (event.kind === 'IGNITION' && event.stage === 'hold') {
+    hint = '三个人同时按住点火阀，松手会中断';
+  } else if (event.kind === 'HOLD') {
+    hint = `${roleName(event.targetRole)} 要按住应急阀 ${(event.requiredHoldMs / 1000).toFixed(0)} 秒`;
+  } else if (event.kind === 'TAPS') {
+    hint = `${roleName(event.targetRole)} 要连点 ${event.requiredTaps} 下`;
+  } else {
+    hint = `${roleName(event.holderRole)} 读口令，${roleName(event.entererRole)} 按颜色输入`;
+  }
+
   return (
-    <div
-      className={`emg${on ? ' on' : ''}${down ? ' down' : ''}`}
-      onPointerDown={() => handle(true)}
-      onPointerUp={() => handle(false)}
-      onPointerLeave={() => down && handle(false)}
-      onPointerCancel={() => down && handle(false)}
-      style={{ touchAction: 'none' }}
-    >
-      <div className="lock">
-        <span className="l0">同步长按 · 平时锁死</span>
-        <span className="l1">{hint}</span>
+    <div className={`emgpanel${urgent ? ' urgent' : ''}${holding ? ' held' : ''}`}>
+      <div className="row between">
+        <span className="strong small">🚨 {title}</span>
+        <span className={`tag${urgent ? ' red' : ''}`}>{left.toFixed(1)}s</span>
       </div>
-      <div className="cap">{label}</div>
+      <div className="tiny muted" style={{ margin: '3px 0 7px' }}>{hint}</div>
+
+      {/* HOLD / 点火按住 */}
+      {asHold ? (
+        <HoldButton
+          label={event.kind === 'IGNITION' ? '按住点火' : '按住应急阀'}
+          active={isTarget || event.kind === 'IGNITION'}
+          down={holding}
+          onPress={onHoldStart}
+          onRelease={onHoldEnd}
+        />
+      ) : null}
+
+      {/* TAPS */}
+      {event.kind === 'TAPS' ? (
+        isTarget ? (
+          <button
+            type="button"
+            className="btn red block bigtap"
+            onClick={() => {
+              playLocal('ui');
+              onTap();
+            }}
+          >
+            连点抢修 · {event.tapsDone}/{event.requiredTaps}
+          </button>
+        ) : (
+          <div className="tiny muted center">等 {roleName(event.targetRole)} 连点</div>
+        )
+      ) : null}
+
+      {/* CODE / 点火输码 */}
+      {event.kind === 'CODE' || (event.kind === 'IGNITION' && event.stage === 'code') ? (
+        <div className="col" style={{ gap: 6 }}>
+          {isHolder ? (
+            <>
+              <div className="codebar">
+                {(event.code ?? []).map((color, index) => (
+                  <i key={index} style={{ background: COLOR_HEX[color] }} title={COLOR_LABEL[color]} />
+                ))}
+              </div>
+              {event.codeAnnounced ? (
+                <div className="tiny center" style={{ color: 'var(--green)' }}>
+                  ✅ 已传达，等 {roleName(event.entererRole)} 输入
+                </div>
+              ) : (
+                <button type="button" className="btn block" onClick={onAnnounce}>
+                  📣 大声传达口令
+                </button>
+              )}
+            </>
+          ) : isEnterer ? (
+            <>
+              <div className="codebar">
+                {Array.from({ length: codeLength }, (_, index) => {
+                  const color = event.entered[index];
+                  return (
+                    <i
+                      key={index}
+                      className={color ? '' : 'blank'}
+                      style={color ? { background: COLOR_HEX[color] } : undefined}
+                    />
+                  );
+                })}
+              </div>
+              {event.codeAnnounced && event.code ? (
+                <div className="codekeys">
+                  {(['red', 'yellow', 'blue', 'green'] as ControlColor[]).map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      className="codekey"
+                      style={{ background: COLOR_HEX[color] }}
+                      aria-label={COLOR_LABEL[color]}
+                      onClick={() => {
+                        playLocal('ui');
+                        onCodeInput(color);
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="tiny muted center">等 {roleName(event.holderRole)} 传达口令</div>
+              )}
+            </>
+          ) : (
+            <div className="tiny muted center">
+              {roleName(event.holderRole)} 读，{roleName(event.entererRole)} 输
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {event.kind === 'IGNITION' && event.stage === 'hold' ? (
+        <div className="row" style={{ gap: 6, justifyContent: 'center', marginTop: 6 }}>
+          {(['radar', 'operator', 'manual'] as PlayerRole[]).map((role) => {
+            const player = view.players.find((p) => p.role === role);
+            return (
+              <span
+                key={role}
+                className={`tag${player?.isHoldingEmergency ? ' green' : ''}`}
+              >
+                {ROLE_META[role].code}
+                {player?.isHoldingEmergency ? ' ✋' : ''}
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <div style={{ marginTop: 7 }}>
+        <Bar
+          value={event.progress * 100}
+          tone={urgent ? 'red' : 'yellow'}
+        />
+      </div>
+      <div className="tiny muted center" style={{ marginTop: 3 }}>
+        失手：船体 -{event.damageOnFail}
+      </div>
     </div>
   );
 }
 
-/* ───────── 泄压同步条（三端共用，放在顶部警示条位置） ───────── */
+function roleName(role?: PlayerRole): string {
+  return role ? `${ROLE_META[role].code} ${ROLE_META[role].title.replace(/^[ABC] · /, '')}` : '全员';
+}
 
-export function VentHud({
-  show,
-  dots,
-  self,
-  message,
-  progress,
-  desync,
+/** A big physical hold button; only reports while it is actually held down. */
+function HoldButton({
+  label,
+  active,
+  down,
+  onPress,
+  onRelease,
 }: {
-  show: boolean;
-  /** 三端各自的按下状态，顺序固定 A / B / C */
-  dots: { k: string; on: boolean }[];
-  self: string;
-  message: string;
-  progress: number;
-  desync?: boolean;
+  label: string;
+  active: boolean;
+  down: boolean;
+  onPress: () => void;
+  onRelease: () => void;
 }) {
-  if (!show) return null;
+  const pressedRef = useRef(false);
+  const press = () => {
+    if (!active || pressedRef.current) return;
+    pressedRef.current = true;
+    playLocal('emgDown');
+    onPress();
+  };
+  const release = () => {
+    if (!pressedRef.current) return;
+    pressedRef.current = false;
+    playLocal('emgUp');
+    onRelease();
+  };
+  useEffect(() => {
+    if (!active && pressedRef.current) {
+      pressedRef.current = false;
+      onRelease();
+    }
+  }, [active, onRelease]);
+
   return (
-    <div className={`vhud on${desync ? ' desync' : ''}`}>
-      <div className="dots">
-        {dots.map((d) => (
-          <i key={d.k} className={`${d.on ? 'on' : ''}${d.k === self ? 'me' : ''}`}>
-            {d.k}
-          </i>
-        ))}
-      </div>
-      <div className="msg" dangerouslySetInnerHTML={{ __html: message }} />
-      <div className="bar">
-        <i style={{ transform: `scaleX(${Math.max(0, Math.min(1, progress))})` }} />
-      </div>
+    <div
+      className={`holdbtn${active ? '' : ' off'}${down ? ' down' : ''}`}
+      onPointerDown={press}
+      onPointerUp={release}
+      onPointerLeave={release}
+      onPointerCancel={release}
+      style={{ touchAction: 'none' }}
+    >
+      {label}
     </div>
   );
 }

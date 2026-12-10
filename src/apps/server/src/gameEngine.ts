@@ -9,6 +9,7 @@ import {
   type ActionLogType,
   type ActionType,
   type ActiveCrisis,
+  type ControlColor,
   type GameAct,
   type GameRating,
   type GameSfxTriggerPayload,
@@ -17,6 +18,10 @@ import {
   type PlayerRole,
   type RoomState,
   type RuleBranchEvaluation,
+  CONTROL_COLORS,
+  type ControlItem,
+  type DisruptType,
+  VALID_ACTIONS_BY_CONTROL_TYPE,
 } from '@starship/shared';
 import { createInitialStats, RoomError, type RoomManager } from './roomManager.js';
 import {
@@ -26,18 +31,34 @@ import {
   ICON_LABELS,
   corruptManualRule,
   createCalibrationCrisisData,
+  createMatchPlan,
+  describeStep,
   evaluateRuleCondition,
+  expectedAction,
   generateMatchData,
   getRuleBranchLabel,
+  randomInt,
   shufflePanelControls,
+  type MatchPlan,
 } from './ruleGenerator.js';
+import {
+  announceCode,
+  createEmergencyRuntime,
+  inputCode,
+  setHold,
+  startEmergency,
+  startIgnition,
+  tap,
+  tickEmergency,
+  type EmergencyHost,
+  type EmergencyRuntime,
+} from './engineEmergency.js';
 
 const TICK_SIM_MS = 500;
 const POWER_RECOVERY_PER_TICK = 1.5;
-const NORMAL_WRONG_POWER_COST = 25;
-const DOUBLE_WRONG_POWER_COST = 45;
+const NORMAL_WRONG_POWER_COST = 20;
+const DOUBLE_WRONG_POWER_COST = 40;
 const WRONG_OP_HEALTH_COST = 5;
-const ACT3_TIMEOUT_MS = 15000;
 /** Two taps on the same control within this window count as the manual's "连按 2 次". */
 const DOUBLE_TAP_WINDOW_MS = 450;
 
@@ -47,36 +68,25 @@ export function computeRatingForRoom(room: RoomState, victory: boolean): GameRat
 
   let wrongOps = 0;
   let blackoutsCaused = 0;
-  let delayTotal = 0;
-  let delaySamples = 0;
+  let emergenciesFailed = 0;
 
   for (const player of room.players) {
     const stats = player.stats;
     wrongOps += stats.wrongOps;
     blackoutsCaused += stats.blackoutsCaused;
-    if (stats.syncHoldCount > 0) {
-      delayTotal += stats.syncDelayAvgMs;
-      delaySamples += 1;
-    }
+    emergenciesFailed += stats.emergenciesFailed + stats.crewEmergenciesFailed;
   }
-  // Timeouts and missed syncs are crew-wide events mirrored into every player's
-  // stats; take one representative value to avoid triple-counting them.
+  // Timeouts are crew-wide events mirrored into every player's stats; take one
+  // representative value to avoid triple-counting them.
   const crisisTimeouts = Math.max(...room.players.map((p) => p.stats.crisisTimeouts), 0);
-  const missedSyncs = Math.max(...room.players.map((p) => p.stats.missedSyncs), 0);
 
-  const avgDelayMs = delaySamples > 0 ? delayTotal / delaySamples : 0;
   const penalties =
-    wrongOps * 2 +
-    blackoutsCaused * 4 +
-    crisisTimeouts * 4 +
-    missedSyncs * 6 +
-    Math.min(10, avgDelayMs / 500) +
-    Math.max(0, room.elapsedSec - 105);
+    wrongOps * 2 + blackoutsCaused * 4 + crisisTimeouts * 4 + emergenciesFailed * 5;
   // A/C contributions count toward S: a silent radar or an idle handbook is not a flawless run.
   const radar = room.players.find((player) => player.role === 'radar');
   const manual = room.players.find((player) => player.role === 'manual');
   const radarContributions =
-    (radar?.stats.radarAnnouncements ?? 0) +
+    (radar?.stats.radarReports ?? 0) +
     (radar?.stats.radarDenoise ?? 0) +
     (radar?.stats.radarStabilize ?? 0);
   const manualContributions =
@@ -87,9 +97,8 @@ export function computeRatingForRoom(room: RoomState, victory: boolean): GameRat
     wrongOps === 0 &&
     blackoutsCaused === 0 &&
     crisisTimeouts === 0 &&
-    missedSyncs === 0 &&
+    emergenciesFailed === 0 &&
     room.shipHealth >= 95 &&
-    room.elapsedSec <= 105 &&
     allRolesContributed;
 
   if (flawless && score >= 92) return 'S';
@@ -110,6 +119,8 @@ export interface GameEngineCallbacks {
 
 export interface GameEngineOptions {
   timeScale?: number;
+  /** Fixed plan for tests; drawn at random when omitted. */
+  plan?: MatchPlan;
 }
 
 interface RoomRuntime {
@@ -119,20 +130,18 @@ interface RoomRuntime {
   briefingEndsAt: number | null;
   nextCrisisAt: number;
   nextSecondCrisisAt: number;
-  act2DisruptTriggered: boolean;
-  radarGlitchTriggered: boolean;
-  act2CalibrationTriggered: boolean;
-  act3CalibrationTriggered: boolean;
-  act3FakeRuleTriggered: boolean;
+  plan: MatchPlan;
+  /** How many planned disruptions, calibrations and directives have fired. */
+  firedDisrupts: number;
+  firedCalibrations: number;
+  firedEmergencies: number;
+  ignitionTriggered: boolean;
   corruptedRuleId: string | null;
   corruptedRuleSpawned: boolean;
-  sync1Triggered: boolean;
-  sync2Triggered: boolean;
-  finalWarpTriggered: boolean;
   lastRuleId: string | null;
-  syncFirstHoldRecorded: Set<string>;
   /** Control and time of the operator's last lone tap, kept for double-tap merging. */
   pendingDoubleTap: { controlId: string; at: number } | null;
+  emergency: EmergencyRuntime;
 }
 
 let seqCounter = 0;
@@ -144,6 +153,8 @@ function nextId(prefix: string): string {
 export class GameEngine {
   private readonly runtimes = new Map<string, RoomRuntime>();
   private readonly timeScale: number;
+  /** Draws the match plan; tests pass a fixed one. */
+  private readonly planFactory: () => MatchPlan;
 
   constructor(
     private readonly roomManager: RoomManager,
@@ -154,6 +165,7 @@ export class GameEngine {
     this.timeScale = Number.isFinite(rawScale)
       ? Math.min(20, Math.max(1, rawScale))
       : 1;
+    this.planFactory = options.plan ? () => options.plan! : createMatchPlan;
   }
 
   getRoomNow(roomId: string): number {
@@ -207,7 +219,7 @@ export class GameEngine {
     room.activeCrises = [];
     room.activeDisrupt = null;
     room.radarAlerts = [];
-    room.syncWindow = null;
+    room.emergency = null;
     room.actionLogs = [];
     room.result = null;
     room.phase = skipBriefing ? 'PLAYING' : 'BRIEFING';
@@ -216,7 +228,7 @@ export class GameEngine {
     room.updatedAt = startNow;
 
     for (const player of room.players) {
-      player.isHoldingSync = false;
+      player.isHoldingEmergency = false;
       player.stats = createInitialStats();
     }
 
@@ -227,25 +239,19 @@ export class GameEngine {
       briefingEndsAt: room.briefingEndsAt,
       nextCrisisAt: startNow,
       nextSecondCrisisAt: startNow + 6000,
-      act2DisruptTriggered: false,
-      radarGlitchTriggered: false,
-      act2CalibrationTriggered: false,
-      act3CalibrationTriggered: false,
-      act3FakeRuleTriggered: false,
+      plan: this.planFactory(),
+      firedDisrupts: 0,
+      firedCalibrations: 0,
+      firedEmergencies: 0,
+      ignitionTriggered: false,
       corruptedRuleId: null,
       corruptedRuleSpawned: false,
-      sync1Triggered: false,
-      sync2Triggered: false,
-      finalWarpTriggered: false,
       lastRuleId: null,
-      syncFirstHoldRecorded: new Set<string>(),
       pendingDoubleTap: null,
+      emergency: createEmergencyRuntime(),
     };
 
     this.runtimes.set(room.roomId, runtime);
-    if (skipBriefing) {
-      this.spawnSequenceCrisis(room, runtime);
-    }
 
     const realIntervalMs = Math.max(25, Math.round(TICK_SIM_MS / this.timeScale));
     runtime.timer = setInterval(() => {
@@ -273,7 +279,7 @@ export class GameEngine {
     room.briefingEndsAt = null;
     runtime.briefingEndsAt = null;
     room.updatedAt = runtime.simNow;
-    this.spawnSequenceCrisis(room, runtime);
+    runtime.nextCrisisAt = runtime.simNow + 1500;
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'alarm',
       message:
@@ -374,15 +380,21 @@ export class GameEngine {
     this.judgeOperation(room, runtime, operator, control, 'tap');
   }
 
+  /** Judge one operation on the console. A tap that might be half of a double
+   *  tap reaches here only once it has been settled. */
   private judgeOperation(
     room: RoomState,
     runtime: RoomRuntime,
     player: Player,
-    control: RoomState['panelControls'][number],
+    control: ControlItem,
     actionType: ActionType,
   ): void {
+    // Each kind of control takes only its own actions.
+    if (!VALID_ACTIONS_BY_CONTROL_TYPE[control.controlType].includes(actionType)) return;
+
+    // A switch moves even when no fault asks for it.
     if (control.controlType === 'toggle') {
-      control.state = 'on';
+      control.state = actionType === 'toggle_on' ? 'on' : 'off';
     }
 
     const sequenceCrises = room.activeCrises
@@ -391,6 +403,8 @@ export class GameEngine {
 
     if (sequenceCrises.length === 0) {
       this.callbacks.onSfxTrigger(room.roomId, { type: 'click' });
+      room.updatedAt = runtime.simNow;
+      this.callbacks.onStateChanged(room, runtime.simNow);
       return;
     }
 
@@ -399,82 +413,88 @@ export class GameEngine {
       return (
         expected !== undefined &&
         expected.controlId === control.id &&
-        expected.actionType === actionType
+        expectedAction(expected, control) === actionType
       );
     });
 
     if (matchedCrisis) {
-      player.stats.correctOps += 1;
-      matchedCrisis.currentStepIndex += 1;
-      room.lastOperationFeedback = {
-        crisisId: matchedCrisis.crisisId,
-        callSign: matchedCrisis.callSign,
-        correct: true,
-        stepIndex: matchedCrisis.currentStepIndex,
-        totalSteps: matchedCrisis.steps.length,
-        at: runtime.simNow,
-      };
-      const manualPlayer = room.players.find((item) => item.role === 'manual');
-      if (manualPlayer) manualPlayer.stats.manualLookups += 1;
-      this.appendLog(
-        room,
-        runtime,
-        'OP_CORRECT',
-        player,
-        `【${matchedCrisis.callSign}】正确执行 ${COLOR_LABELS[control.color]}${ICON_LABELS[control.icon]}（${ACTION_LABELS[actionType]}）第 ${matchedCrisis.currentStepIndex}/${matchedCrisis.steps.length} 步`,
-      );
-      if (matchedCrisis.currentStepIndex < matchedCrisis.steps.length) {
-        this.callbacks.onSfxTrigger(room.roomId, {
-          type: 'click',
-          message: `✅ ${matchedCrisis.callSign} 第 ${matchedCrisis.currentStepIndex} 步完成，继续下一步！`,
-        });
-      }
-
-      if (matchedCrisis.currentStepIndex >= matchedCrisis.steps.length) {
-        room.activeCrises = room.activeCrises.filter(
-          (item) => item.crisisId !== matchedCrisis.crisisId,
-        );
-        this.appendLog(
-          room,
-          runtime,
-          'CRISIS_RESOLVED',
-          player,
-          `排除 ${matchedCrisis.callSign} ${CATEGORY_LABELS[matchedCrisis.category]} ${matchedCrisis.ruleTitle} 故障`,
-        );
-        this.callbacks.onSfxTrigger(room.roomId, {
-          type: 'click',
-          message: `🔧 ${matchedCrisis.callSign} 故障已排除！`,
-        });
-
-        this.applyCleanSolveCombo(room, runtime, player);
-
-        if (
-          room.act === 4 &&
-          !runtime.finalWarpTriggered &&
-          room.activeCrises.length === 0 &&
-          matchedCrisis.steps.length === 3
-        ) {
-          this.triggerSyncWindow(room, runtime, {
-            syncIndex: 3,
-            isFinalWarp: true,
-            baseRequiredHoldMs: 2000,
-            durationMs: 7000,
-            damageOnFail: 100,
-          });
-        } else if (room.activeCrises.length === 0) {
-          runtime.nextCrisisAt = runtime.simNow + 1800;
-        }
-      }
-
-      room.updatedAt = runtime.simNow;
-      this.callbacks.onStateChanged(room, runtime.simNow);
+      this.acceptStep(room, runtime, player, matchedCrisis, actionType);
       return;
     }
 
-    // Wrong operation
+    this.rejectOperation(room, runtime, player, control, actionType, sequenceCrises[0]);
+  }
+
+  /** The operation matched the next step of a fault. */
+  private acceptStep(
+    room: RoomState,
+    runtime: RoomRuntime,
+    player: Player,
+    crisis: ActiveCrisis,
+    actionType: ActionType,
+  ): void {
+    player.stats.correctOps += 1;
+    crisis.currentStepIndex += 1;
+    // Doing the first step right proves the crew knows about the fault.
+    crisis.reported = true;
+    const stepIndex = crisis.currentStepIndex;
+    const stepDone = crisis.steps[stepIndex - 1];
+    const manualPlayer = room.players.find((item) => item.role === 'manual');
+    if (manualPlayer) manualPlayer.stats.manualLookups += 1;
+    room.lastOperationFeedback = {
+      crisisId: crisis.crisisId,
+      callSign: crisis.callSign,
+      correct: true,
+      stepIndex,
+      totalSteps: crisis.steps.length,
+      at: runtime.simNow,
+    };
+    this.appendLog(
+      room,
+      runtime,
+      'OP_CORRECT',
+      player,
+      `【${crisis.callSign}】正确执行 ${describeStep(stepDone)} 第 ${stepIndex}/${crisis.steps.length} 步`,
+    );
+    if (stepIndex < crisis.steps.length) {
+      this.callbacks.onSfxTrigger(room.roomId, {
+        type: 'click',
+        message: `✅ ${crisis.callSign} 第 ${stepIndex} 步完成，继续下一步！`,
+      });
+    } else {
+      room.activeCrises = room.activeCrises.filter((item) => item.crisisId !== crisis.crisisId);
+      this.appendLog(
+        room,
+        runtime,
+        'CRISIS_RESOLVED',
+        player,
+        `排除 ${crisis.callSign} ${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle} 故障`,
+      );
+      this.callbacks.onSfxTrigger(room.roomId, {
+        type: 'click',
+        message: `🔧 ${crisis.callSign} 故障已排除！`,
+      });
+      this.applyCleanSolveCombo(room, runtime, player);
+      if (room.activeCrises.length === 0) {
+        runtime.nextCrisisAt = runtime.simNow + randomInt(1500, 3500);
+      }
+    }
+
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  /** The operation was not what any fault was waiting for. */
+  private rejectOperation(
+    room: RoomState,
+    runtime: RoomRuntime,
+    player: Player,
+    control: ControlItem,
+    actionType: ActionType,
+    wrongTarget: ActiveCrisis | undefined,
+  ): void {
     player.stats.wrongOps += 1;
     room.comboCount = 0;
-    const wrongTarget = sequenceCrises[0];
     room.lastOperationFeedback = {
       crisisId: wrongTarget?.crisisId ?? '',
       callSign: wrongTarget?.callSign ?? 'ALPHA',
@@ -498,7 +518,6 @@ export class GameEngine {
       player,
       `误操作 ${COLOR_LABELS[control.color]}${ICON_LABELS[control.icon]}（${ACTION_LABELS[actionType]}），电力 -${powerCost}，船体 -${WRONG_OP_HEALTH_COST}`,
     );
-
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'error',
       message: `⚡ 操作失误！连击中断，电力 -${powerCost}%，船体 -${WRONG_OP_HEALTH_COST}%`,
@@ -521,12 +540,10 @@ export class GameEngine {
     }
 
     room.updatedAt = runtime.simNow;
-
     if (room.shipHealth <= 0) {
       this.finishGame(room, runtime, false, 'SHIP_EXPLODED');
       return;
     }
-
     this.callbacks.onStateChanged(room, runtime.simNow);
   }
 
@@ -674,60 +691,131 @@ export class GameEngine {
     this.callbacks.onStateChanged(room, runtime.simNow);
   }
 
-  handleSyncHoldStart(roomId: string, clientId: string): void {
+  handleEmergencyHoldStart(roomId: string, clientId: string): void {
+    this.setEmergencyHold(roomId, clientId, true);
+  }
+
+  handleEmergencyHoldEnd(roomId: string, clientId: string): void {
+    this.setEmergencyHold(roomId, clientId, false);
+  }
+
+  private setEmergencyHold(roomId: string, clientId: string, down: boolean): void {
     const room = this.requireRoom(roomId);
     const runtime = this.runtimes.get(room.roomId);
     const player = this.requirePlayer(room, clientId);
-
-    if (!runtime || room.phase !== 'SYNC_RELEASE' || !room.syncWindow?.active) {
+    // A release always lands, so nobody is left holding a button the match has forgotten.
+    if (!runtime || room.phase !== 'PLAYING' || !room.emergency) {
+      player.isHoldingEmergency = false;
       return;
     }
-
-    if (!player.isHoldingSync) {
-      player.isHoldingSync = true;
-      if (!runtime.syncFirstHoldRecorded.has(player.clientId)) {
-        runtime.syncFirstHoldRecorded.add(player.clientId);
-        const delayMs = Math.max(0, runtime.simNow - room.syncWindow.startedAt);
-        player.stats.syncHoldCount += 1;
-        player.stats.syncDelayTotalMs += delayMs;
-        player.stats.syncDelayAvgMs = Math.round(
-          player.stats.syncDelayTotalMs / player.stats.syncHoldCount,
-        );
-        this.appendLog(
-          room,
-          runtime,
-          'SYNC_HOLD',
-          player,
-          `响应同步长按（延迟 ${delayMs}ms）`,
-        );
-      }
-      this.syncHoldingPlayerIds(room);
-      room.updatedAt = runtime.simNow;
-      this.callbacks.onStateChanged(room, runtime.simNow);
-    }
+    setHold(room, this.emergencyHost(room, runtime), runtime.emergency, player.role, player.clientId, down);
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
   }
 
-  handleSyncHoldEnd(roomId: string, clientId: string): void {
+  handleEmergencyTap(roomId: string, clientId: string): void {
     const room = this.requireRoom(roomId);
     const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING' || !room.emergency) return;
     const player = this.requirePlayer(room, clientId);
-
-    if (!runtime || room.phase !== 'SYNC_RELEASE' || !room.syncWindow?.active) {
-      player.isHoldingSync = false;
-      return;
-    }
-
-    if (player.isHoldingSync) {
-      player.isHoldingSync = false;
-      this.syncHoldingPlayerIds(room);
-      room.updatedAt = runtime.simNow;
-      this.callbacks.onStateChanged(room, runtime.simNow);
-    }
+    tap(room, this.emergencyHost(room, runtime), player.role, player.clientId);
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
   }
 
+  handleEmergencyCodeInput(roomId: string, clientId: string, colour: ControlColor): void {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING' || !room.emergency) return;
+    const player = this.requirePlayer(room, clientId);
+    if (!CONTROL_COLORS.includes(colour)) {
+      throw new RoomError('INVALID_PAYLOAD', '无效的密钥颜色');
+    }
+    inputCode(
+      room,
+      this.emergencyHost(room, runtime),
+      runtime.emergency,
+      player.role,
+      player.clientId,
+      colour,
+    );
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  handleEmergencyAnnounceCode(roomId: string, clientId: string): void {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING' || !room.emergency) return;
+    const player = this.requirePlayer(room, clientId);
+    announceCode(room, this.emergencyHost(room, runtime), player.role);
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  /** Radar A tells the crew which fault is on the board. Until then the handbook
+   *  shows no active line for it. */
+  handleRadarReport(roomId: string, clientId: string, crisisId: string): void {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING') return;
+    const player = this.requirePlayer(room, clientId);
+    if (player.role !== 'radar') {
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员（A）可以通报故障');
+    }
+    const crisis = room.activeCrises.find((item) => item.crisisId === crisisId);
+    if (!crisis || crisis.kind !== 'sequence' || crisis.reported) return;
+
+    crisis.reported = true;
+    player.stats.radarReports += 1;
+    this.appendLog(
+      room,
+      runtime,
+      'RADAR_REPORT',
+      player,
+      `通报故障：${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle}（${crisis.callSign}）`,
+    );
+    this.callbacks.onSfxTrigger(room.roomId, { type: 'click', message: '📡 故障已通报' });
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  /** The handbook was tampered with: radar A broadcasts the true first step. */
+  handleRadarCorrection(roomId: string, clientId: string, crisisId: string): void {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(room.roomId);
+    if (!runtime || room.phase !== 'PLAYING') return;
+    const player = this.requirePlayer(room, clientId);
+    if (player.role !== 'radar') {
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员（A）可以广播手册校正');
+    }
+    const crisis = room.activeCrises.find((item) => item.crisisId === crisisId);
+    const rule = room.manualRules.find((item) => item.ruleId === crisis?.ruleId);
+    if (!crisis || crisis.kind !== 'sequence' || crisis.corrected || !rule?.isCorrupted) return;
+    if (crisis.currentStepIndex !== 0) return;
+
+    crisis.reported = true;
+    crisis.corrected = true;
+    player.stats.radarCorrections += 1;
+    this.appendLog(
+      room,
+      runtime,
+      'RADAR_CORRECTION',
+      player,
+      `广播手册校正：${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle} 真实第 1 步是 ${describeStep(crisis.steps[0])}`,
+    );
+    this.callbacks.onSfxTrigger(room.roomId, {
+      type: 'alarm',
+      message: `📡 手册校正！${crisis.callSign} 真实第 1 步：${describeStep(crisis.steps[0])}`,
+    });
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
+  /** A player who has gone offline is no longer holding anything. */
   handlePlayerDisconnect(room: RoomState): void {
-    if (room.syncWindow?.active) {
-      this.syncHoldingPlayerIds(room);
+    for (const player of room.players) {
+      if (!player.isBot && !player.isConnected) player.isHoldingEmergency = false;
     }
   }
 
@@ -770,13 +858,13 @@ export class GameEngine {
     room.activeCrises = [];
     room.activeDisrupt = null;
     room.radarAlerts = [];
-    room.syncWindow = null;
+    room.emergency = null;
     room.actionLogs = [];
     room.result = null;
     room.updatedAt = now;
 
     for (const player of room.players) {
-      player.isHoldingSync = false;
+      player.isHoldingEmergency = false;
       player.isReady = player.isBot;
       player.stats = createInitialStats();
     }
@@ -851,7 +939,7 @@ export class GameEngine {
       room.activeDisrupt = null;
     }
 
-    const nextAct = this.computeAct(room.elapsedSec);
+    const nextAct = this.computeAct(runtime, room.elapsedSec);
     if (nextAct !== room.act) {
       room.act = nextAct;
       const actMessages: Record<GameAct, string> = {
@@ -866,134 +954,44 @@ export class GameEngine {
       });
     }
 
-    // Act 2 disrupt at 33s
-    if (room.elapsedSec >= 33 && !runtime.act2DisruptTriggered) {
-      runtime.act2DisruptTriggered = true;
-      this.triggerAct2Disrupt(room, runtime);
+
+    // ---- Timed events, each at a time drawn for this match ----
+    // Disruptions: none in the first act, then a few spread over the rest.
+    const plannedDisrupt = runtime.plan.disrupts[runtime.firedDisrupts];
+    if (plannedDisrupt && room.elapsedSec >= plannedDisrupt.atSec) {
+      runtime.firedDisrupts += 1;
+      this.runDisrupt(room, runtime, plannedDisrupt.type);
     }
 
-    // Act 3 fake manual rule at 62s (ONLY radar sees the secret alert!)
-    if (room.elapsedSec >= 62 && !runtime.act3FakeRuleTriggered) {
-      runtime.act3FakeRuleTriggered = true;
-      this.triggerAct3FakeRule(room, runtime);
+    // Blind calibration: the radar reads the target zone, the operator turns the valve.
+    const plannedCalibration = runtime.plan.calibrationAt[runtime.firedCalibrations];
+    const hasCalibration = room.activeCrises.some((c) => c.kind === 'calibration');
+    if (
+      plannedCalibration !== undefined &&
+      room.elapsedSec >= plannedCalibration &&
+      !hasCalibration &&
+      room.activeCrises.length < 2
+    ) {
+      runtime.firedCalibrations += 1;
+      this.spawnCalibrationCrisis(room, runtime);
     }
 
-    // Act 3 guaranteed RADAR_GLITCH at 68s if not yet triggered
-    if (room.elapsedSec >= 68 && !runtime.radarGlitchTriggered && room.phase === 'PLAYING') {
-      runtime.radarGlitchTriggered = true;
-      room.radarNoiseLevel = 100;
-      this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 干扰：雷达雪花屏开启');
-      this.callbacks.onSfxTrigger(
-        room.roomId,
-        {
-          type: 'alarm',
-          message: '📡 警告：雷达遭受强电磁雪花干扰！请狂点去噪按钮！',
-        },
-        'radar',
+    // Emergency directives: someone gets a side job while the faults keep ticking.
+    const plannedEmergency = runtime.plan.emergencies[runtime.firedEmergencies];
+    if (plannedEmergency && room.elapsedSec >= plannedEmergency.atSec && !room.emergency) {
+      runtime.firedEmergencies += 1;
+      startEmergency(
+        room,
+        this.emergencyHost(room, runtime),
+        plannedEmergency.kind,
+        plannedEmergency.targetRole,
+        plannedEmergency.holderRole,
       );
     }
 
-    // Sync windows
-    if (room.elapsedSec >= 53 && !runtime.sync1Triggered && room.phase === 'PLAYING') {
-      runtime.sync1Triggered = true;
-      this.triggerSyncWindow(room, runtime, {
-        syncIndex: 1,
-        isFinalWarp: false,
-        baseRequiredHoldMs: 1500,
-        durationMs: 7000,
-        damageOnFail: 20,
-      });
-    } else if (room.elapsedSec >= 88 && !runtime.sync2Triggered && room.phase === 'PLAYING') {
-      runtime.sync2Triggered = true;
-      this.triggerSyncWindow(room, runtime, {
-        syncIndex: 2,
-        isFinalWarp: false,
-        baseRequiredHoldMs: 1500,
-        durationMs: 7000,
-        damageOnFail: 25,
-      });
-    } else if (room.elapsedSec >= 113 && !runtime.finalWarpTriggered && room.phase === 'PLAYING') {
-      this.triggerSyncWindow(room, runtime, {
-        syncIndex: 3,
-        isFinalWarp: true,
-        baseRequiredHoldMs: 2000,
-        durationMs: 7000,
-        damageOnFail: 100,
-      });
-    }
+    if (room.emergency && !this.advanceEmergency(room, runtime)) return;
 
-    if (room.phase === 'SYNC_RELEASE' && room.syncWindow) {
-      this.syncHoldingPlayerIds(room);
-
-      if (room.syncWindow.holdingPlayerIds.length === MAX_PLAYERS) {
-        room.syncWindow.holdAccumulatedMs += TICK_SIM_MS;
-        room.syncWindow.progress = Math.min(
-          1,
-          Number((room.syncWindow.holdAccumulatedMs / room.syncWindow.requiredHoldMs).toFixed(3)),
-        );
-      }
-
-      if (room.syncWindow.holdAccumulatedMs >= room.syncWindow.requiredHoldMs) {
-        const isFinal = room.syncWindow.isFinalWarp;
-        this.appendLog(
-          room,
-          runtime,
-          'SYNC_SUCCESS',
-          undefined,
-          isFinal ? '终极曲速点火成功！' : `第 ${room.syncWindow.syncIndex} 次同步泄压成功`,
-        );
-        this.recordSyncOutcome(room, true);
-        this.clearAllSyncHold(room);
-
-        if (isFinal) {
-          this.finishGame(room, runtime, true, 'WARP_SUCCESS');
-          return;
-        }
-
-        room.shipHealth = Math.min(100, room.shipHealth + 10);
-        room.sharedPower = Math.min(100, room.sharedPower + 30);
-        room.syncWindow = null;
-        room.phase = 'PLAYING';
-        runtime.nextCrisisAt = runtime.simNow + 1800;
-        runtime.nextSecondCrisisAt = runtime.simNow + 5500;
-        this.callbacks.onSfxTrigger(room.roomId, {
-          type: 'sync_ok',
-          message: '✅ 同步泄压成功！船体 +10%，电力 +30%',
-        });
-      } else if (runtime.simNow >= room.syncWindow.deadlineAt) {
-        const isFinal = room.syncWindow.isFinalWarp;
-        const dmg = room.syncWindow.damageOnFail;
-        this.appendLog(
-          room,
-          runtime,
-          'SYNC_FAIL',
-          undefined,
-          isFinal ? '终极曲速点火超时' : `第 ${room.syncWindow.syncIndex} 次同步泄压失败，船体 -${dmg}`,
-        );
-        this.recordSyncOutcome(room, false);
-        this.clearAllSyncHold(room);
-
-        if (isFinal) {
-          this.finishGame(room, runtime, false, 'WARP_TIMEOUT');
-          return;
-        }
-
-        room.shipHealth = Math.max(0, room.shipHealth - dmg);
-        room.syncWindow = null;
-        room.phase = 'PLAYING';
-        runtime.nextCrisisAt = runtime.simNow + 1800;
-        runtime.nextSecondCrisisAt = runtime.simNow + 5500;
-        this.callbacks.onSfxTrigger(room.roomId, {
-          type: 'error',
-          message: `💥 同步泄压失败！船体 -${dmg}%`,
-        });
-
-        if (room.shipHealth <= 0) {
-          this.finishGame(room, runtime, false, 'SHIP_EXPLODED');
-          return;
-        }
-      }
-    } else if (room.phase === 'PLAYING') {
+    if (room.phase === 'PLAYING') {
       // 1. Update blind calibration hold progress
       const solvedCalIds: string[] = [];
       for (const crisis of room.activeCrises) {
@@ -1029,7 +1027,7 @@ export class GameEngine {
         });
         this.applyCleanSolveCombo(room, runtime, operator);
         if (room.activeCrises.length === 0) {
-          runtime.nextCrisisAt = runtime.simNow + 1800;
+          runtime.nextCrisisAt = runtime.simNow + randomInt(1000, 3000);
         }
       }
 
@@ -1055,7 +1053,7 @@ export class GameEngine {
           );
         }
         if (room.activeCrises.length === 0) {
-          runtime.nextCrisisAt = runtime.simNow + 1800;
+          runtime.nextCrisisAt = runtime.simNow + randomInt(1000, 3000);
         }
         this.callbacks.onSfxTrigger(room.roomId, {
           type: 'error',
@@ -1068,73 +1066,101 @@ export class GameEngine {
         }
       }
 
-      // 3. Spawn blind calibration in Act 2 (40s) and Act 3 (76s)
-      const hasCalibration = room.activeCrises.some((c) => c.kind === 'calibration');
-      if (
-        room.act === 2 &&
-        room.elapsedSec >= 40 &&
-        !runtime.act2CalibrationTriggered &&
-        !hasCalibration &&
-        room.activeCrises.length < 2
-      ) {
-        runtime.act2CalibrationTriggered = true;
-        this.spawnCalibrationCrisis(room, runtime);
-      } else if (
-        room.act === 3 &&
-        room.elapsedSec >= 76 &&
-        !runtime.act3CalibrationTriggered &&
-        !hasCalibration &&
-        room.activeCrises.length < 2
-      ) {
-        runtime.act3CalibrationTriggered = true;
-        this.spawnCalibrationCrisis(room, runtime);
-      }
-
-      // 4. Spawn sequence crises (up to 2 concurrent in Act 3 >= 72s & Act 4)
-      const allowDual = (room.act === 3 && room.elapsedSec >= 72) || room.act === 4;
-      if (room.activeCrises.length === 0 && runtime.simNow >= runtime.nextCrisisAt) {
-        this.spawnSequenceCrisis(room, runtime);
-        runtime.nextSecondCrisisAt = runtime.simNow + 4500;
-      } else if (
-        allowDual &&
-        room.activeCrises.length === 1 &&
-        runtime.simNow >= runtime.nextSecondCrisisAt
-      ) {
-        this.spawnSequenceCrisis(room, runtime);
-        runtime.nextSecondCrisisAt = runtime.simNow + 8000;
+      // 3. The final ignition opens once the last act is under way and the board is clear,
+      //    or at its planned time, whichever comes first.
+      const ignitionReady =
+        !runtime.ignitionTriggered &&
+        !room.emergency &&
+        (room.elapsedSec >= runtime.plan.ignitionAtSec ||
+          (room.act === 4 && room.activeCrises.length === 0 && room.elapsedSec >= runtime.plan.actStarts[2]));
+      if (ignitionReady) {
+        runtime.ignitionTriggered = true;
+        startIgnition(room, this.emergencyHost(room, runtime));
+      } else {
+        // 4. Spawn sequence crises (two at once only from act 3 on)
+        const allowDual = room.act >= 3;
+        if (room.activeCrises.length === 0 && runtime.simNow >= runtime.nextCrisisAt) {
+          this.spawnSequenceCrisis(room, runtime);
+          runtime.nextSecondCrisisAt = runtime.simNow + randomInt(3500, 6500);
+        } else if (
+          allowDual &&
+          room.activeCrises.length === 1 &&
+          runtime.simNow >= runtime.nextSecondCrisisAt
+        ) {
+          this.spawnSequenceCrisis(room, runtime);
+          runtime.nextSecondCrisisAt = runtime.simNow + randomInt(6000, 9000);
+        }
       }
     }
 
-    if (room.elapsedSec >= GAME_DURATION_SEC) {
+    if (room.elapsedSec >= GAME_DURATION_SEC && room.emergency?.kind !== 'IGNITION') {
       this.finishGame(room, runtime, false, 'WARP_TIMEOUT');
       return;
+    }
+
+    // During the finale the HUD counts down the ignition window, not the match.
+    if (room.emergency?.kind === 'IGNITION') {
+      room.remainingSec = Math.max(
+        0,
+        Math.ceil((room.emergency.deadlineAt - runtime.simNow) / 1000),
+      );
     }
 
     room.updatedAt = runtime.simNow;
     this.callbacks.onStateChanged(room, runtime.simNow);
   }
 
-  private recordSyncOutcome(room: RoomState, success: boolean): void {
-    for (const player of room.players) {
-      if (success) {
-        player.stats.successfulSyncs += 1;
-      } else {
-        player.stats.missedSyncs += 1;
-      }
+  /** The small set of room actions the directive module is allowed to take. */
+  private emergencyHost(room: RoomState, runtime: RoomRuntime): EmergencyHost {
+    return {
+      simNow: runtime.simNow,
+      log: (type, detail, actorId) =>
+        this.appendLog(room, runtime, type, room.players.find((p) => p.clientId === actorId), detail),
+      announce: (message, targetRole) => this.announceTo(room, message, targetRole),
+      damage: (amount) => {
+        room.shipHealth = Math.max(0, Number((room.shipHealth - amount).toFixed(1)));
+        if (room.shipHealth > 0) return true;
+        this.finishGame(room, runtime, false, 'SHIP_EXPLODED');
+        return false;
+      },
+      close: () => {
+        room.emergency = null;
+        for (const player of room.players) player.isHoldingEmergency = false;
+        runtime.emergency.allHeldSince = null;
+      },
+      reward: () => {
+        room.shipHealth = Math.min(100, room.shipHealth + 3);
+        room.sharedPower = Math.min(100, Number((room.sharedPower + 15).toFixed(1)));
+      },
+    };
+  }
+
+  /** Run the current directive on for one tick. Returns false when the match has ended. */
+  private advanceEmergency(room: RoomState, runtime: RoomRuntime): boolean {
+    const outcome = tickEmergency(room, this.emergencyHost(room, runtime), runtime.emergency);
+    if (outcome === 'ignited') {
+      this.finishGame(room, runtime, true, 'WARP_SUCCESS');
+      return false;
     }
+    if (outcome === 'ignition_failed') {
+      this.finishGame(room, runtime, false, 'IGNITION_FAILED');
+      return false;
+    }
+    return outcome === 'running';
   }
 
-  private computeAct(elapsedSec: number): GameAct {
-    if (elapsedSec < 25) return 1;
-    if (elapsedSec < 60) return 2;
-    if (elapsedSec < 95) return 3;
+  /** A message for everyone, or for one role only. */
+  private announceTo(room: RoomState, message: string, targetRole?: PlayerRole): void {
+    this.callbacks.onSfxTrigger(room.roomId, { type: 'alarm', message, targetRole });
+  }
+
+  /** Act boundaries are drawn per match, so the story beats do not fall at the same second. */
+  private computeAct(runtime: RoomRuntime, elapsedSec: number): GameAct {
+    const [act2, act3, act4] = runtime.plan.actStarts;
+    if (elapsedSec < act2) return 1;
+    if (elapsedSec < act3) return 2;
+    if (elapsedSec < act4) return 3;
     return 4;
-  }
-
-  private getSyncHoldTargetMs(room: RoomState, baseMs: number): number {
-    const cappedLevel = Math.min(MAX_OVERCLOCK_LEVEL, room.overclockLevel);
-    const discount = Math.min(300, cappedLevel * 100);
-    return Math.max(1200, baseMs - discount);
   }
 
   private applyCleanSolveCombo(
@@ -1166,20 +1192,23 @@ export class GameEngine {
   }
 
   private spawnSequenceCrisis(room: RoomState, runtime: RoomRuntime): void {
-    const stepTarget = room.act === 1 ? 1 : room.act === 4 ? 3 : 2;
+    const actIndex = room.act - 1;
+    const stepTarget = runtime.plan.crisisSteps[actIndex];
+    // Overclock levels each buy one more second on every new fault.
     const timeoutMs =
-      room.act === 1 ? 14000 : room.act === 2 ? 16000 : room.act === 3 ? ACT3_TIMEOUT_MS : 18000;
+      runtime.plan.crisisTimeoutMs[actIndex] + room.overclockLevel * 1000;
     const damageOnFail = room.act === 4 ? 25 : 20;
 
     const activeRuleIds = new Set(room.activeCrises.map((c) => c.ruleId));
     let chosenRule: ManualRule | undefined;
 
+    // Once the handbook has been tampered with, the tampered line is likely to
+    // come up next, so the crew actually has to deal with it.
     if (
-      room.act === 3 &&
-      runtime.act3FakeRuleTriggered &&
       !runtime.corruptedRuleSpawned &&
       runtime.corruptedRuleId &&
-      !activeRuleIds.has(runtime.corruptedRuleId)
+      !activeRuleIds.has(runtime.corruptedRuleId) &&
+      Math.random() < 0.6
     ) {
       chosenRule = room.manualRules.find((rule) => rule.ruleId === runtime.corruptedRuleId);
       if (chosenRule) {
@@ -1238,6 +1267,8 @@ export class GameEngine {
       crisisId: nextId('crisis'),
       callSign,
       kind: 'sequence',
+      reported: false,
+      corrected: false,
       ruleId: chosenRule.ruleId,
       ruleNumber: chosenRule.ruleNumber,
       ruleTitle: chosenRule.title,
@@ -1259,8 +1290,6 @@ export class GameEngine {
       undefined,
       `第 ${room.act} 幕刷出 ${callSign} 故障：${CATEGORY_LABELS[chosenRule.category]} ${chosenRule.title}（${resolvedSteps.length} 步）`,
     );
-    const radarPlayer = room.players.find((item) => item.role === 'radar');
-    if (radarPlayer) radarPlayer.stats.radarAnnouncements += 1;
   }
 
   private spawnCalibrationCrisis(room: RoomState, runtime: RoomRuntime): void {
@@ -1272,13 +1301,15 @@ export class GameEngine {
       crisisId: nextId('cal'),
       callSign,
       kind: 'calibration',
+      reported: true,
+      corrected: false,
       ruleId: 'calibration',
       ruleNumber: 0,
       ruleTitle: '曲速压力盲调',
       category: 'engine',
       visualCue: {
-        icon: 'wave',
-        waveColor: 'blue',
+        icon: 'ring',
+        waveColor: 'teal',
         gaugeLabel: 'PRESSURE SYNC',
         gaugeLevel: 'high',
       },
@@ -1304,85 +1335,77 @@ export class GameEngine {
     });
   }
 
-  private triggerAct2Disrupt(room: RoomState, runtime: RoomRuntime): void {
-    const roll = Math.random();
-    if (roll < 0.34) {
-      room.panelControls = shufflePanelControls(room.panelControls);
-      room.panelLayoutVersion += 1;
-      const version = room.panelLayoutVersion;
-      room.activeDisrupt = {
-        type: 'SHUFFLE_PANEL',
-        label: `面板洗牌 · 布局 V${version}`,
-        description: `布局 V${version} 已生效并持续到本局结束；涉及第一排颜色的条件题，请重新问 B！`,
-        startedAt: runtime.simNow,
-        expiresAt: null,
-      };
-      this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, `AI 捣乱触发：操作面板洗牌（布局 V${version}）`);
-      this.callbacks.onSfxTrigger(room.roomId, {
-        type: 'alarm',
-        message: `🔀 警告：操作面板位置已打乱，布局 V${version}！请重新确认第一排颜色！`,
-      });
-      return;
+  /** Carry out one disruption of the given kind. Each kind of sabotage hurts a different crew member. */
+  private runDisrupt(room: RoomState, runtime: RoomRuntime, type: DisruptType): void {
+    switch (type) {
+      case 'SHUFFLE_PANEL': {
+        room.panelControls = shufflePanelControls(room.panelControls);
+        room.panelLayoutVersion += 1;
+        const version = room.panelLayoutVersion;
+        room.activeDisrupt = {
+          type: 'SHUFFLE_PANEL',
+          label: `面板洗牌 · 布局 V${version}`,
+          description: `布局 V${version} 已生效并持续到本局结束；涉及第一排颜色的条件题，请重新问 B！`,
+          startedAt: runtime.simNow,
+          expiresAt: null,
+        };
+        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, `AI 捣乱触发：操作面板洗牌（布局 V${version}）`);
+        this.announceTo(room, `🔀 警告：操作面板位置已打乱，布局 V${version}！请重新确认第一排颜色！`);
+        return;
+      }
+      case 'DOUBLE_POWER_COST': {
+        const durationMs = randomInt(12000, 22000);
+        room.activeDisrupt = {
+          type: 'DOUBLE_POWER_COST',
+          label: '耗电翻倍',
+          description: 'AI 捣乱！按错控件耗电翻倍，请谨慎操作！',
+          startedAt: runtime.simNow,
+          expiresAt: runtime.simNow + durationMs,
+        };
+        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：耗电翻倍');
+        this.announceTo(room, '⚡ 警告：接下来一段时间误操作耗电翻倍！');
+        return;
+      }
+      case 'RADAR_GLITCH': {
+        // 100 needs four presses to clear; 50 needs two.
+        const strength = Math.random() < 0.5 ? 50 : 100;
+        room.radarNoiseLevel = Math.max(room.radarNoiseLevel, strength);
+        room.activeDisrupt = {
+          type: 'RADAR_GLITCH',
+          label: '雷达雪花',
+          description: 'AI 干扰雷达频段！雷达员需连点去噪按钮恢复视野！',
+          startedAt: runtime.simNow,
+          expiresAt: null,
+        };
+        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：雷达雪花干扰');
+        this.announceTo(room, '📡 警告：雷达信号被雪花干扰遮蔽，快连点去噪！', 'radar');
+        return;
+      }
+      case 'FAKE_MANUAL_RULE': {
+        this.tamperManualRule(room, runtime);
+        return;
+      }
     }
-
-    if (roll < 0.67) {
-      const remainingAct2Ms = Math.max(2000, (60 - room.elapsedSec) * 1000);
-      room.activeDisrupt = {
-        type: 'DOUBLE_POWER_COST',
-        label: '耗电翻倍',
-        description: 'AI 捣乱！按错控件耗电翻倍（-45），请谨慎操作！',
-        startedAt: runtime.simNow,
-        expiresAt: runtime.simNow + remainingAct2Ms,
-      };
-      this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：耗电翻倍');
-      this.callbacks.onSfxTrigger(room.roomId, {
-        type: 'alarm',
-        message: '⚡ 警告：本幕误操作耗电翻倍！',
-      });
-      return;
-    }
-
-    runtime.radarGlitchTriggered = true;
-    room.radarNoiseLevel = 100;
-    room.activeDisrupt = {
-      type: 'RADAR_GLITCH',
-      label: '雷达雪花',
-      description: 'AI 干扰雷达频段！雷达员需狂点去噪按钮恢复视野！',
-      startedAt: runtime.simNow,
-      expiresAt: null,
-    };
-    this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：雷达雪花干扰');
-    this.callbacks.onSfxTrigger(
-      room.roomId,
-      {
-        type: 'alarm',
-        message: '📡 警告：雷达信号被雪花干扰遮蔽，快点击去噪！',
-      },
-      'radar',
-    );
   }
 
-  private triggerAct3FakeRule(room: RoomState, runtime: RoomRuntime): void {
+  /** The ship's AI rewrites one line of the handbook. Only the radar is told. */
+  private tamperManualRule(room: RoomState, runtime: RoomRuntime): void {
     const activeIds = new Set(room.activeCrises.map((c) => c.ruleId));
+    // Prefer a clean two-step line that is not on the board right now.
     const cleanTwoStep = room.manualRules.filter(
-      (rule) => rule.steps.length === 2 && !rule.condition && !activeIds.has(rule.ruleId),
+      (rule) => rule.steps.length >= 2 && !rule.condition && !rule.isCorrupted && !activeIds.has(rule.ruleId),
     );
-    const twoStepFallback = room.manualRules.filter(
-      (rule) => rule.steps.length === 2 && !rule.condition,
-    );
-    const pool =
-      cleanTwoStep.length > 0
-        ? cleanTwoStep
-        : twoStepFallback.length > 0
-          ? twoStepFallback
-          : room.manualRules;
+    const fallback = room.manualRules.filter((rule) => !rule.isCorrupted && !activeIds.has(rule.ruleId));
+    const untouched = room.manualRules.filter((rule) => !rule.isCorrupted);
+    const pool = cleanTwoStep.length > 0 ? cleanTwoStep : fallback.length > 0 ? fallback : untouched;
+    if (pool.length === 0) return;
 
     const targetRule = pool[Math.floor(Math.random() * pool.length)];
-
     const { corruptedSteps, alertMessage } = corruptManualRule(targetRule, room.panelControls);
     targetRule.isCorrupted = true;
     targetRule.corruptedSteps = corruptedSteps;
     runtime.corruptedRuleId = targetRule.ruleId;
+    runtime.corruptedRuleSpawned = false;
 
     room.activeDisrupt = {
       type: 'FAKE_MANUAL_RULE',
@@ -1408,82 +1431,22 @@ export class GameEngine {
       undefined,
       `AI 暗中篡改了 ${targetRule.title} 手册，仅雷达端收到绝密警告`,
     );
-    // Only Radar A gets the tamper alert SFX so Manual C stays genuinely fooled!
-    this.callbacks.onSfxTrigger(
-      room.roomId,
-      {
-        type: 'alarm',
-        message: '🕵️ 雷达绝密密报：AI 已暗中篡改手册，快按红框警告指挥！',
-      },
-      'radar',
-    );
-  }
-
-  private triggerSyncWindow(
-    room: RoomState,
-    runtime: RoomRuntime,
-    params: {
-      syncIndex: 1 | 2 | 3;
-      isFinalWarp: boolean;
-      baseRequiredHoldMs: number;
-      durationMs: number;
-      damageOnFail: number;
-    },
-  ): void {
-    if (params.isFinalWarp) {
-      runtime.finalWarpTriggered = true;
-    }
-
-    room.phase = 'SYNC_RELEASE';
-    room.activeCrises = [];
-    this.clearAllSyncHold(room);
-    runtime.syncFirstHoldRecorded.clear();
-
-    const requiredHoldMs = this.getSyncHoldTargetMs(room, params.baseRequiredHoldMs);
-    room.syncWindow = {
-      active: true,
-      syncIndex: params.syncIndex,
-      isFinalWarp: params.isFinalWarp,
-      requiredHoldMs,
-      baseRequiredHoldMs: params.baseRequiredHoldMs,
-      startedAt: runtime.simNow,
-      deadlineAt: runtime.simNow + params.durationMs,
-      holdingPlayerIds: [],
-      holdAccumulatedMs: 0,
-      progress: 0,
-      damageOnFail: params.damageOnFail,
-    };
-
-    this.appendLog(
-      room,
-      runtime,
-      'SYNC_START',
-      undefined,
-      params.isFinalWarp
-        ? `开启终极曲速同步点火（全员同时按住 ${(requiredHoldMs / 1000).toFixed(1)}s）`
-        : `开启第 ${params.syncIndex} 次全员同步泄压（全员同时按住 ${(requiredHoldMs / 1000).toFixed(1)}s）`,
-    );
-
-    this.callbacks.onSfxTrigger(room.roomId, {
-      type: 'alarm',
-      message: params.isFinalWarp
-        ? '🚀 终极曲速点火！全员同时长按点火按钮！'
-        : '🆘 紧急同步泄压！全员同时长按按钮！',
-    });
+    // Only the radar is told, so the manual reader is genuinely fooled.
+    this.announceTo(room, '🕵️ 雷达绝密密报：AI 已暗中篡改手册，记下真实步骤，等故障出现时广播校正！', 'radar');
   }
 
   private finishGame(
     room: RoomState,
     runtime: RoomRuntime,
     victory: boolean,
-    reason: 'WARP_SUCCESS' | 'SHIP_EXPLODED' | 'WARP_TIMEOUT',
+    reason: 'WARP_SUCCESS' | 'SHIP_EXPLODED' | 'WARP_TIMEOUT' | 'IGNITION_FAILED',
   ): void {
     this.stopRoomTimer(room.roomId);
-    this.clearAllSyncHold(room);
+    room.emergency = null;
+    for (const player of room.players) player.isHoldingEmergency = false;
 
     room.phase = 'RESULT';
     room.activeCrises = [];
-    room.syncWindow = null;
     room.manualBlackoutUntil = null;
     room.radarNoiseLevel = 0;
     room.updatedAt = runtime.simNow;
@@ -1491,10 +1454,12 @@ export class GameEngine {
     const rating = computeRatingForRoom(room, victory);
     const reasonText =
       reason === 'WARP_SUCCESS'
-        ? '全员同步点火成功，拼夕夕号顺利完成曲速跃迁！'
+        ? '曲速点火成功，拼夕夕号顺利完成曲速跃迁！'
         : reason === 'SHIP_EXPLODED'
           ? '船体耐久归零，拼夕夕号在宇宙中解体爆炸！'
-          : '倒计时结束未能完成曲速点火，飞船漂流解体！';
+          : reason === 'IGNITION_FAILED'
+            ? '曲速点火失败，引擎熄火，飞船漂流解体！'
+            : '曲速核心过载超时，飞船没能进入跃迁！';
 
     room.result = {
       victory,
@@ -1513,22 +1478,6 @@ export class GameEngine {
     });
     this.callbacks.onStateChanged(room, runtime.simNow);
     this.callbacks.onGameEnded?.(room);
-  }
-
-  private syncHoldingPlayerIds(room: RoomState): void {
-    if (!room.syncWindow) return;
-    room.syncWindow.holdingPlayerIds = room.players
-      .filter((player) => player.isHoldingSync && (player.isBot || player.isConnected))
-      .map((player) => player.clientId);
-  }
-
-  private clearAllSyncHold(room: RoomState): void {
-    for (const player of room.players) {
-      player.isHoldingSync = false;
-    }
-    if (room.syncWindow) {
-      room.syncWindow.holdingPlayerIds = [];
-    }
   }
 
   private appendLog(

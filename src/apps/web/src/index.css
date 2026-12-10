@@ -1,3 +1,4 @@
-/* 新版 UI 全部走 theme.css 的外壳设计语言（描边 2.5px / 圆角 22·14px / 下沉阴影 5px）。
+/* 外壳与内胆：theme.css 保底，styles/console.css 是 V4「注塑控制台」覆盖层。
    不再引入 Tailwind —— 旧版 Tailwind 界面保留在 App.legacy.tsx，不再被引用。 */
 @import "./theme.css";
+@import "./styles/console.css";

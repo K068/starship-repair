@@ -1,4 +1,10 @@
-import type { ActionType, ClientRoomView, PlayerRole, SfxType } from './types.js';
+import type {
+  ActionType,
+  ClientRoomView,
+  ControlColor,
+  PlayerRole,
+  SfxType,
+} from './types.js';
 
 export const SOCKET_EVENTS = {
   ROOM_CREATE: 'room:create',
@@ -16,8 +22,13 @@ export const SOCKET_EVENTS = {
   GAME_RADAR_STABILIZE: 'game:radar_stabilize',
   GAME_MANUAL_CRANK: 'game:manual_crank',
   GAME_CALIBRATE_ADJUST: 'game:calibrate_adjust',
-  GAME_SYNC_HOLD_START: 'game:sync_hold_start',
-  GAME_SYNC_HOLD_END: 'game:sync_hold_end',
+  GAME_EMERGENCY_HOLD_START: 'game:emergency_hold_start',
+  GAME_EMERGENCY_HOLD_END: 'game:emergency_hold_end',
+  GAME_EMERGENCY_TAP: 'game:emergency_tap',
+  GAME_EMERGENCY_CODE_INPUT: 'game:emergency_code_input',
+  GAME_EMERGENCY_ANNOUNCE_CODE: 'game:emergency_announce_code',
+  GAME_RADAR_REPORT: 'game:radar_report',
+  GAME_RADAR_CORRECTION: 'game:radar_correction',
   ROOM_JOINED: 'room:joined',
   ROOM_LEFT: 'room:left',
   GAME_STATE_UPDATE: 'game:state_update',
@@ -98,9 +109,19 @@ export interface GameCalibrateAdjustPayload {
   delta: number;
 }
 
-export interface GameSyncHoldPayload {
+/** Emergency directives need only the sender's identity; the server knows the rest. */
+export type GameEmergencyHoldPayload = GameRadarActionPayload;
+
+export interface GameEmergencyCodeInputPayload {
   roomId: string;
   clientId: string;
+  color: ControlColor;
+}
+
+export interface GameCrisisActionPayload {
+  roomId: string;
+  clientId: string;
+  crisisId: string;
 }
 
 export interface RoomJoinedPayload {
@@ -163,8 +184,13 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.GAME_RADAR_STABILIZE]: (payload: GameRadarActionPayload) => void;
   [SOCKET_EVENTS.GAME_MANUAL_CRANK]: (payload: GameManualCrankPayload) => void;
   [SOCKET_EVENTS.GAME_CALIBRATE_ADJUST]: (payload: GameCalibrateAdjustPayload) => void;
-  [SOCKET_EVENTS.GAME_SYNC_HOLD_START]: (payload: GameSyncHoldPayload) => void;
-  [SOCKET_EVENTS.GAME_SYNC_HOLD_END]: (payload: GameSyncHoldPayload) => void;
+  [SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START]: (payload: GameEmergencyHoldPayload) => void;
+  [SOCKET_EVENTS.GAME_EMERGENCY_HOLD_END]: (payload: GameEmergencyHoldPayload) => void;
+  [SOCKET_EVENTS.GAME_EMERGENCY_TAP]: (payload: GameEmergencyHoldPayload) => void;
+  [SOCKET_EVENTS.GAME_EMERGENCY_CODE_INPUT]: (payload: GameEmergencyCodeInputPayload) => void;
+  [SOCKET_EVENTS.GAME_EMERGENCY_ANNOUNCE_CODE]: (payload: GameEmergencyHoldPayload) => void;
+  [SOCKET_EVENTS.GAME_RADAR_REPORT]: (payload: GameCrisisActionPayload) => void;
+  [SOCKET_EVENTS.GAME_RADAR_CORRECTION]: (payload: GameCrisisActionPayload) => void;
   [SOCKET_EVENTS.VOICE_TOKEN]: (payload: VoiceTokenPayload) => void;
 }
 

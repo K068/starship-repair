@@ -7,12 +7,13 @@ import {
   SOCKET_EVENTS,
   type ClientRoomView,
   type ClientToServerEvents,
+  type ControlColor,
   type GameAct,
   type PlayerRole,
   type SfxType,
 } from '@starship/shared';
 import { getSocket, type TypedSocket } from './net.ts';
-import { ROLE_META } from './meta.ts';
+import { ROLE_META, remainSec } from './meta.ts';
 import { Shell, Hud, Feed } from './ui.tsx';
 import { RadarEnd } from './ends/RadarEnd.tsx';
 import { OperatorEnd } from './ends/OperatorEnd.tsx';
@@ -186,6 +187,12 @@ export default function App() {
       pending = state;
       stateReceivedAtRef.current = Date.now();
       latestViewRef.current = state;
+      // Backgrounded tabs pause requestAnimationFrame; on a phone whose screen
+      // locked mid-match that would freeze the whole board. Apply pushes direct.
+      if (document.visibilityState === 'hidden') {
+        flushState();
+        return;
+      }
       if (rafId === null) rafId = requestAnimationFrame(flushState);
     });
 
@@ -236,7 +243,6 @@ export default function App() {
   const inVoicePhase =
     view?.phase === 'BRIEFING' ||
     view?.phase === 'PLAYING' ||
-    view?.phase === 'SYNC_RELEASE' ||
     view?.phase === 'RESULT';
   const voiceTriesRef = useRef(0);
 
@@ -348,8 +354,14 @@ export default function App() {
   const stabilize = () => send(SOCKET_EVENTS.GAME_RADAR_STABILIZE, {});
   const crank = () => send(SOCKET_EVENTS.GAME_MANUAL_CRANK, {});
   const calibrate = (delta: number) => send(SOCKET_EVENTS.GAME_CALIBRATE_ADJUST, { delta });
-  const syncPress = () => send(SOCKET_EVENTS.GAME_SYNC_HOLD_START, {});
-  const syncRelease = () => send(SOCKET_EVENTS.GAME_SYNC_HOLD_END, {});
+  const emergencyHoldStart = () => send(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START, {});
+  const emergencyHoldEnd = () => send(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_END, {});
+  const emergencyTap = () => send(SOCKET_EVENTS.GAME_EMERGENCY_TAP, {});
+  const emergencyCodeInput = (color: ControlColor) =>
+    send(SOCKET_EVENTS.GAME_EMERGENCY_CODE_INPUT, { color });
+  const emergencyAnnounce = () => send(SOCKET_EVENTS.GAME_EMERGENCY_ANNOUNCE_CODE, {});
+  const radarReport = (crisisId: string) => send(SOCKET_EVENTS.GAME_RADAR_REPORT, { crisisId });
+  const radarCorrect = (crisisId: string) => send(SOCKET_EVENTS.GAME_RADAR_CORRECTION, { crisisId });
   const dismissBriefing = () => send(SOCKET_EVENTS.ROOM_DISMISS_BRIEFING, {});
 
   const [muted, setMutedState] = useState(false);
@@ -365,9 +377,7 @@ export default function App() {
 
   /* ── 外壳状态 ── */
   const playing =
-    view?.phase === 'PLAYING' ||
-    view?.phase === 'SYNC_RELEASE' ||
-    view?.phase === 'BRIEFING';
+    view?.phase === 'PLAYING' || view?.phase === 'BRIEFING';
   // In play the server pushes state every 500ms (simulated). Longer silence means a bad link.
   const staleMs =
     STATE_STALE_MS + STATE_BROADCAST_INTERVAL_MS / Math.max(1, view?.serverTimeScale ?? 1);
@@ -382,9 +392,7 @@ export default function App() {
   const crit =
     !!view &&
     playing &&
-    (view.shipHealth <= 30 ||
-      view.sharedPower < BLACKOUT_POWER_THRESHOLD ||
-      view.phase === 'SYNC_RELEASE');
+    (view.shipHealth <= 30 || view.sharedPower < BLACKOUT_POWER_THRESHOLD);
 
   return (
     <Shell
@@ -401,7 +409,13 @@ export default function App() {
         <Hud
           role={view.selfRole}
           wave={playing ? ACT_LABEL[view.act] : undefined}
-          clock={playing ? GAME_DURATION_SEC - view.elapsedSec : undefined}
+          clock={
+            playing
+              ? view.emergency?.kind === 'IGNITION'
+                ? remainSec(view.emergency.deadlineAt, view.serverNow)
+                : GAME_DURATION_SEC - view.elapsedSec
+              : undefined
+          }
           tags={
             <>
               <span className="tag mono">{view.roomId}</span>
@@ -503,7 +517,7 @@ export default function App() {
             <span className="tag">A 报故障代号</span>
             <span className="tag">C 查手册念步骤</span>
             <span className="tag">B 照口令操作</span>
-            <span className="tag">全员同步长按 3 次</span>
+            <span className="tag">危急时完成应急指令</span>
           </div>
           <div className="tiny muted" style={{ marginTop: 12 }}>
             {view.briefingDismissedBy.includes(clientId)
@@ -528,8 +542,13 @@ export default function App() {
           view={view}
           onDenoise={denoise}
           onStabilize={stabilize}
-          onSyncPress={syncPress}
-          onSyncRelease={syncRelease}
+          onReport={radarReport}
+          onCorrect={radarCorrect}
+          onEmergencyHoldStart={emergencyHoldStart}
+          onEmergencyHoldEnd={emergencyHoldEnd}
+          onEmergencyTap={emergencyTap}
+          onEmergencyCodeInput={emergencyCodeInput}
+          onEmergencyAnnounce={emergencyAnnounce}
         />
       )}
 
@@ -538,8 +557,11 @@ export default function App() {
           view={view}
           onOperate={operate}
           onCalibrate={calibrate}
-          onSyncPress={syncPress}
-          onSyncRelease={syncRelease}
+          onEmergencyHoldStart={emergencyHoldStart}
+          onEmergencyHoldEnd={emergencyHoldEnd}
+          onEmergencyTap={emergencyTap}
+          onEmergencyCodeInput={emergencyCodeInput}
+          onEmergencyAnnounce={emergencyAnnounce}
         />
       )}
 
@@ -547,8 +569,11 @@ export default function App() {
         <ManualEnd
           view={view}
           onCrank={crank}
-          onSyncPress={syncPress}
-          onSyncRelease={syncRelease}
+          onEmergencyHoldStart={emergencyHoldStart}
+          onEmergencyHoldEnd={emergencyHoldEnd}
+          onEmergencyTap={emergencyTap}
+          onEmergencyCodeInput={emergencyCodeInput}
+          onEmergencyAnnounce={emergencyAnnounce}
         />
       )}
 
@@ -564,7 +589,7 @@ export default function App() {
               rotateRoles: true,
             })
           }
-          onLeave={leaveRoom}
+          onLeave={exitToPortal}
         />
       )}
 

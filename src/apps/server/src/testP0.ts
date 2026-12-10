@@ -56,6 +56,8 @@ function makeConditionalCrisis(
     startedAt: now,
     deadlineAt: now + 10000,
     damageOnFail: 20,
+    reported: true,
+    corrected: false,
     branch: {
       type: condition.type,
       description: condition.description,
@@ -83,21 +85,28 @@ function testFrozenBranchProjection(): void {
     const activeRule = manualView.manualRules.find((rule) => rule.ruleId === crisis.ruleId);
     assert.ok(activeRule);
     assert.equal(radarView.activeCrises[0].branch?.branch, crisis.branch?.branch);
-    assert.equal(activeRule.activeBranch?.branch, crisis.branch?.branch);
+    assert.equal(
+      'activeBranch' in activeRule,
+      false,
+      'The handbook must not receive the live branch',
+    );
+    assert.equal(
+      'activeFaults' in activeRule,
+      false,
+      'The handbook must not receive live fault annotations',
+    );
     assert.equal('steps' in radarView.activeCrises[0], false, 'Radar view omits solution steps');
 
-    // Simulate HUD values changing after spawn; the frozen branch must not move.
+    // Simulate HUD values changing after spawn; the radar's frozen branch must not move.
     room.shipHealth = room.shipHealth > 60 ? 20 : 100;
     room.sharedPower = room.sharedPower >= 60 ? 10 : 100;
-    const after = manager.buildClientView(room, 'c');
-    const afterRule = after.manualRules.find((rule) => rule.ruleId === crisis.ruleId);
-    assert.equal(afterRule?.activeBranch?.branch, crisis.branch?.branch);
+    const afterRadar = manager.buildClientView(room, 'a');
     assert.equal(
-      afterRule?.activeBranch?.snapshot.shipHealth,
+      afterRadar.activeCrises[0].branch?.snapshot.shipHealth,
       crisis.branch?.snapshot.shipHealth,
     );
   }
-  console.log('[p0] Frozen condition branch projection passed (30 generated matches)');
+  console.log('[p0] Frozen radar branch and annotation-free handbook passed (30 matches)');
 }
 
 function testBotHandbookIsolation(): void {
@@ -144,14 +153,14 @@ function testBriefingAndRatingBoundaries(): void {
   room.shipHealth = 100;
   room.elapsedSec = 100;
   for (const player of room.players) {
-    player.stats = { ...createInitialStats(), syncHoldCount: 3, syncDelayAvgMs: 100 };
+    player.stats = createInitialStats();
   }
   assert.equal(
     computeRatingForRoom(room, true),
     'A',
     'A/C contributions are required for a flawless S',
   );
-  room.players.find((p) => p.role === 'radar')!.stats.radarAnnouncements = 1;
+  room.players.find((p) => p.role === 'radar')!.stats.radarReports = 1;
   room.players.find((p) => p.role === 'manual')!.stats.manualLookups = 1;
   assert.equal(computeRatingForRoom(room, true), 'S');
   room.players[1].stats.wrongOps = 1;
@@ -193,7 +202,7 @@ function testClientClockConsistency(): void {
   console.log('[p0] Client clock fields share one server-clock sample passed');
 }
 
-function testP1FeedbackAndCallSigns(): void {
+async function testP1FeedbackAndCallSigns(): Promise<void> {
   const manager = new RoomManager();
   const sfx: string[] = [];
   const clock = { now: 0 };
@@ -233,16 +242,30 @@ function testP1FeedbackAndCallSigns(): void {
   room.players[0].isReady = true;
   engine.startGame(room.roomId, 'a', true);
   assert.equal(room.panelLayoutVersion, 1);
+
+  // The first fault lands on the next tick rather than at the starting gun.
+  for (let waited = 0; room.activeCrises.length === 0 && waited < 2000; waited += 20) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(room.activeCrises.length, 1, 'A fault appears shortly after the start');
   assert.equal(room.activeCrises[0].callSign, 'ALPHA');
-  assert.ok(room.players.find((p) => p.role === 'radar')!.stats.radarAnnouncements >= 1);
 
   const crisis = room.activeCrises[0];
   const radarView = manager.buildClientView(room, 'a', clock.now);
-  const manualView = manager.buildClientView(room, 'c', clock.now);
+  let manualView = manager.buildClientView(room, 'c', clock.now);
   assert.equal(radarView.activeCrises[0]?.callSign, 'ALPHA');
   assert.equal(radarView.activeCrises[0]?.isPriority, false);
   assert.equal(radarView.lastOperationFeedback, null);
-  assert.equal(manualView.manualRules.some((rule) => rule.activeFaults.length > 0), true);
+  // The handbook never carries live fault state, before or after a radar report.
+  assert.equal(crisis.reported, false);
+  const exposesLiveState = (rules: typeof manualView.manualRules): boolean =>
+    rules.some((rule) => 'activeFaults' in rule || 'activeBranch' in rule);
+  assert.equal(exposesLiveState(manualView.manualRules), false);
+
+  engine.handleRadarReport(room.roomId, 'a', crisis.crisisId);
+  assert.equal(room.players.find((p) => p.role === 'radar')!.stats.radarReports, 1);
+  manualView = manager.buildClientView(room, 'c', clock.now);
+  assert.equal(exposesLiveState(manualView.manualRules), false);
 
   const step = crisis.steps[0];
   engine.handleOperateControl(room.roomId, 'b', step.controlId, step.actionType);
@@ -264,12 +287,13 @@ function testP1FeedbackAndCallSigns(): void {
     1000,
     'Transient B-side feedback must have a bounded simulated lifetime',
   );
-  const alpha: ActiveCrisis = { ...crisis, currentStepIndex: 0 };
+  const alpha: ActiveCrisis = { ...crisis, currentStepIndex: 0, reported: true };
   const bravo: ActiveCrisis = {
     ...crisis,
     crisisId: 'crisis_bravo',
     callSign: 'BRAVO',
     currentStepIndex: 0,
+    reported: true,
     deadlineAt: crisis.deadlineAt - 1000,
   };
   room.activeCrises = [alpha, bravo];
@@ -278,12 +302,44 @@ function testP1FeedbackAndCallSigns(): void {
   assert.equal(dualRadarView.activeCrises[1]?.callSign, 'BRAVO');
   assert.equal(dualRadarView.activeCrises[1]?.isPriority, true);
   const urgentFault = manager
-    .buildClientView(room, 'c', clock.now)
-    .manualRules.flatMap((rule) => rule.activeFaults)
-    .find((fault) => fault.crisisId === 'crisis_bravo');
+    .buildClientView(room, 'a', clock.now)
+    .activeCrises.find((item) => item.crisisId === 'crisis_bravo');
   assert.equal(urgentFault?.deadlineAt, bravo.deadlineAt);
   engine.stopAll();
   console.log('[p0] P1 call signs, feedback and role contributions passed');
+}
+
+/** The radar's cipher must be unpressable: no cue colour or shape exists on B's console. */
+function testCipherIsSeparateFromConsole(): void {
+  for (let seed = 0; seed < 50; seed += 1) {
+    const { panelControls, manualRules } = generateMatchData();
+    const consoleColors = new Set<string>(panelControls.map((control) => control.color));
+    const consoleIcons = new Set<string>(panelControls.map((control) => control.icon));
+    const cues = manualRules.map(
+      (rule) => `${rule.visualCue.waveColor}|${rule.visualCue.icon}`,
+    );
+
+    assert.equal(new Set(cues).size, manualRules.length, 'Every rule must have a unique cue');
+    for (const rule of manualRules) {
+      assert.equal(
+        consoleColors.has(rule.visualCue.waveColor),
+        false,
+        `Cue colour ${rule.visualCue.waveColor} must not exist on the operator console`,
+      );
+      assert.equal(
+        consoleIcons.has(rule.visualCue.icon),
+        false,
+        `Cue shape ${rule.visualCue.icon} must not exist on the operator console`,
+      );
+      for (const step of rule.steps) {
+        assert.ok(
+          panelControls.some((control) => control.id === step.controlId),
+          'Every manual step must point at a real console control',
+        );
+      }
+    }
+  }
+  console.log('[p0] Radar cipher is disjoint from the console passed (50 matches)');
 }
 
 function testBotNamesFollowRotatedRoles(): void {
@@ -322,6 +378,12 @@ testBotHandbookIsolation();
 testBriefingAndRatingBoundaries();
 testSocketBindingAuthorization();
 testClientClockConsistency();
-testP1FeedbackAndCallSigns();
+testCipherIsSeparateFromConsole();
 testBotNamesFollowRotatedRoles();
-console.log('ALL P0 UNIT TESTS PASSED');
+
+async function main(): Promise<void> {
+  await testP1FeedbackAndCallSigns();
+  console.log('ALL P0 UNIT TESTS PASSED');
+}
+
+void main();

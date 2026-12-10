@@ -1,6 +1,10 @@
 import {
   CONTROL_COLORS,
   CONTROL_ICONS,
+  CONTROL_TYPE_COUNTS,
+  CONTROL_TYPES,
+  CUE_COLORS,
+  CUE_ICONS,
   MANUAL_CATEGORIES,
   VALID_ACTIONS_BY_CONTROL_TYPE,
   type ActionType,
@@ -11,6 +15,10 @@ import {
   type ControlType,
   type CrisisStep,
   type CrisisVisualCue,
+  type CueColor,
+  type CueIcon,
+  type DisruptType,
+  type EmergencyKind,
   type ManualCategory,
   type ManualRule,
   type RuleCondition,
@@ -35,12 +43,37 @@ export const ICON_LABELS: Record<ControlIcon, string> = {
   triangle: '三角',
 };
 
+/** Cipher words for the radar. They never name a console colour or icon. */
+export const CUE_COLOR_LABELS: Record<CueColor, string> = {
+  orange: '橙色',
+  purple: '紫色',
+  teal: '青色',
+  pink: '粉色',
+};
+
+export const CUE_ICON_LABELS: Record<CueIcon, string> = {
+  circle: '圆形',
+  square: '方形',
+  diamond: '菱形',
+  plus: '十字',
+  crescent: '月牙',
+  hexagon: '六边形',
+  ring: '圆环',
+  chevron: '箭头',
+};
+
+export function describeCue(cue: CrisisVisualCue): string {
+  return `${CUE_COLOR_LABELS[cue.waveColor]}${CUE_ICON_LABELS[cue.icon]}`;
+}
+
 /** Spoken commands describe what to send, not a hidden physical gesture. */
 export const ACTION_LABELS: Record<ActionType, string> = {
   tap: '点按',
-  double_tap: '连按 2 次',
-  toggle_on: '拨杆开',
-  rotate_cw: '顺时针旋转',
+  double_tap: '连按两下',
+  toggle_on: '开关拨到开',
+  toggle_off: '开关拨到关',
+  rotate_cw: '旋钮顺时针转',
+  rotate_ccw: '旋钮逆时针转',
 };
 
 export const CATEGORY_LABELS: Record<ManualCategory, string> = {
@@ -87,7 +120,7 @@ const ALL_CONDITION_TYPES: readonly RuleConditionType[] = [
 // 9 rules: 3x 1-step, 4x 2-step, 2x 3-step
 const RULE_STEP_COUNTS: readonly number[] = [1, 1, 1, 2, 2, 2, 2, 3, 3];
 
-function shuffleArray<T>(items: readonly T[]): T[] {
+export function shuffleArray<T>(items: readonly T[]): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -100,6 +133,16 @@ function pickRandom<T>(items: readonly T[]): T {
   return items[Math.floor(Math.random() * items.length)];
 }
 
+/** A whole number from min to max, both included. */
+export function randomInt(min: number, max: number): number {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+export function describeStep(step: CrisisStep): string {
+  const label = `${COLOR_LABELS[step.color]}${ICON_LABELS[step.icon]}`;
+  return `${label}：${ACTION_LABELS[step.actionType]}`;
+}
+
 function toCrisisStep(control: ControlItem, actionType: ActionType): CrisisStep {
   return {
     controlId: control.id,
@@ -108,6 +151,11 @@ function toCrisisStep(control: ControlItem, actionType: ActionType): CrisisStep 
     controlType: control.controlType,
     actionType,
   };
+}
+
+/** The action a step asks for. The manual already names it directly. */
+export function expectedAction(step: CrisisStep, _control: ControlItem): ActionType {
+  return step.actionType;
 }
 
 function buildSteps(
@@ -154,44 +202,38 @@ export function evaluateRuleCondition(
 }
 
 export function generateMatchData(): GeneratedMatchData {
+  // Four keys, two switches and two knobs, every match; colour, icon and slot are dealt anew.
+  const types: ControlType[] = CONTROL_TYPES.flatMap((type) =>
+    Array.from({ length: CONTROL_TYPE_COUNTS[type] }, () => type),
+  );
+  const shuffledTypes = shuffleArray(types);
   const icons = shuffleArray(CONTROL_ICONS);
   const colors = shuffleArray([...CONTROL_COLORS, ...CONTROL_COLORS]);
-  const controlTypes = shuffleArray<ControlType>([
-    'button',
-    'button',
-    'button',
-    'button',
-    'toggle',
-    'toggle',
-    'valve',
-    'valve',
-  ]);
   const positions = shuffleArray([0, 1, 2, 3, 4, 5, 6, 7]);
 
   const panelControls: ControlItem[] = icons
-    .map((icon, index) => ({
-      id: `ctrl_${index}`,
-      color: colors[index],
-      icon,
-      controlType: controlTypes[index],
-      position: positions[index],
-      state: 'idle' as const,
-    }))
+    .map((icon, index) => {
+      const controlType = shuffledTypes[index];
+      return {
+        id: `ctrl_${index}`,
+        color: colors[index],
+        icon,
+        controlType,
+        position: positions[index],
+        state: 'idle' as const,
+      };
+    })
     .sort((a, b) => a.position - b.position);
 
   const stepCounts = shuffleArray(RULE_STEP_COUNTS);
-  const shuffledIcons = shuffleArray(CONTROL_ICONS);
-  const cueIcons: ControlIcon[] = [...shuffledIcons, shuffledIcons[0]];
-  const cueColors: ControlColor[] = [
-    ...shuffleArray(CONTROL_COLORS),
-    ...shuffleArray(CONTROL_COLORS),
-    CONTROL_COLORS[0],
-  ];
-  // Guarantee rule 8's (icon, waveColor) differs from rule 0's (icon, waveColor)
-  if (cueColors[8] === cueColors[0]) {
-    const otherColor = CONTROL_COLORS.find((c) => c !== cueColors[0])!;
-    cueColors[8] = otherColor;
-  }
+
+  // The cipher: one unique cue per rule, drawn from a vocabulary that shares
+  // neither a colour nor a shape with B's console. A can only name the cue;
+  // C's handbook is the sole place that maps it to a control, action and order.
+  const cuePairs: Array<{ icon: CueIcon; color: CueColor }> = CUE_ICONS.flatMap((icon) =>
+    CUE_COLORS.map((color) => ({ icon, color })),
+  );
+  const cues = shuffleArray(cuePairs).slice(0, RULE_TEMPLATES.length);
 
   const templates = shuffleArray(RULE_TEMPLATES);
   const categories = shuffleArray<ManualCategory>([
@@ -237,14 +279,15 @@ export function generateMatchData(): GeneratedMatchData {
     }
 
     const template = templates[idx];
+    const cue = cues[idx];
     return {
       ruleId: `rule_${ruleNumber}`,
       ruleNumber,
       category: categories[idx],
       title: template.title,
       visualCue: {
-        icon: cueIcons[idx],
-        waveColor: cueColors[idx],
+        icon: cue.icon,
+        waveColor: cue.color,
         gaugeLabel: template.gaugeLabel,
         gaugeLevel: template.gaugeLevel,
       },
@@ -255,6 +298,113 @@ export function generateMatchData(): GeneratedMatchData {
   });
 
   return { panelControls, manualRules };
+}
+
+/* ───────── Match plan: what happens when, drawn before the match ───────── */
+
+/** One scheduled disruption; its time is in seconds of match time. */
+export interface PlannedDisrupt {
+  atSec: number;
+  type: DisruptType;
+}
+
+export interface MatchPlan {
+  /** First second of acts 2, 3 and 4. */
+  actStarts: [number, number, number];
+  /** Seconds at which a blind calibration may start, if the board has room. */
+  calibrationAt: number[];
+  disrupts: PlannedDisrupt[];
+  /** Mid-match emergency directives: time, form, and who is involved. */
+  emergencies: Array<{
+    atSec: number;
+    kind: Exclude<EmergencyKind, 'IGNITION'>;
+    targetRole: 'radar' | 'operator' | 'manual';
+    holderRole: 'radar' | 'operator' | 'manual';
+  }>;
+  /** When the final ignition opens. */
+  ignitionAtSec: number;
+  /** Deadline of the first fault of each act, in ms. */
+  crisisTimeoutMs: [number, number, number, number];
+  /** Steps in a fault of each act. */
+  crisisSteps: [number, number, number, number];
+}
+
+export function createMatchPlan(): MatchPlan {
+  const actStarts: [number, number, number] = [randomInt(20, 26), 0, 0];
+  actStarts[1] = actStarts[0] + randomInt(26, 32);
+  actStarts[2] = actStarts[1] + randomInt(26, 32);
+
+  // Disruptions: none in the first act, then three or four spread over the rest,
+  // never close together. A radar glitch and a tampered handbook are always in
+  // the mix, so A's two jobs (去噪 and 广播校正) still matter every match; only
+  // their order and timing move.
+  const disruptCount = randomInt(3, 4);
+  const slots = Array.from({ length: disruptCount }, (_, index) => {
+    const from = actStarts[0] + 2 + (index * (actStarts[2] - actStarts[0] - 12)) / disruptCount;
+    const span = (actStarts[2] - actStarts[0] - 12) / disruptCount - 3;
+    return from + Math.random() * Math.max(1, span);
+  });
+  const tamperSlot = randomInt(0, slots.length - 1);
+  let glitchSlot = randomInt(0, slots.length - 2);
+  if (glitchSlot >= tamperSlot) glitchSlot += 1;
+  const fillers: DisruptType[] = ['SHUFFLE_PANEL', 'DOUBLE_POWER_COST'];
+  const disrupts: PlannedDisrupt[] = [];
+  for (let index = 0; index < slots.length; index += 1) {
+    const previous = disrupts.length > 0 ? disrupts[disrupts.length - 1].type : undefined;
+    let type: DisruptType;
+    if (index === tamperSlot) {
+      type = 'FAKE_MANUAL_RULE';
+    } else if (index === glitchSlot) {
+      type = 'RADAR_GLITCH';
+    } else {
+      const pool = fillers.filter((item) => item !== previous);
+      type = pickRandom(pool.length > 0 ? pool : fillers);
+    }
+    disrupts.push({ atSec: slots[index], type });
+  }
+
+  // One or two calibrations, somewhere in acts 2 to 4.
+  const calibrationCount = randomInt(1, 2);
+  const calibrationAt = Array.from({ length: calibrationCount }, (_, index) =>
+    index === 0
+      ? actStarts[0] + 4 + Math.random() * 22
+      : actStarts[1] + 4 + Math.random() * 22,
+  );
+
+  // Three emergency directives with at least twelve seconds between them, and
+  // none in the last stretch, which belongs to the ignition.
+  const emergencyTimes: number[] = [];
+  let attempts = 0;
+  while (emergencyTimes.length < 3 && attempts < 200) {
+    attempts += 1;
+    const earliest = actStarts[0] - 4;
+    const latest = actStarts[2] - 2;
+    const atSec = earliest + Math.random() * (latest - earliest);
+    if (emergencyTimes.every((taken) => Math.abs(taken - atSec) >= 12)) {
+      emergencyTimes.push(atSec);
+    }
+  }
+  emergencyTimes.sort((a, b) => a - b);
+  const roles = ['radar', 'operator', 'manual'] as const;
+  const usedKinds = new Set<Exclude<EmergencyKind, 'IGNITION'>>();
+  const emergencies: MatchPlan['emergencies'] = emergencyTimes.map((atSec) => {
+    const kindPool = (['HOLD', 'TAPS', 'CODE'] as const).filter((kind) => !usedKinds.has(kind));
+    const kind = kindPool.length > 0 ? pickRandom(kindPool) : pickRandom(['HOLD', 'TAPS'] as const);
+    usedKinds.add(kind);
+    const targetRole = pickRandom(roles);
+    const holderRole = pickRandom(roles.filter((role) => role !== targetRole));
+    return { atSec, kind, targetRole, holderRole };
+  });
+
+  return {
+    actStarts,
+    calibrationAt,
+    disrupts,
+    emergencies,
+    ignitionAtSec: randomInt(actStarts[2] + 3, actStarts[2] + 8),
+    crisisTimeoutMs: [randomInt(12000, 16000), randomInt(14000, 18000), 15000, 18000],
+    crisisSteps: [1, 2, randomInt(2, 3), 3],
+  };
 }
 
 export function createCalibrationCrisisData(): CalibrationData {
@@ -316,7 +466,7 @@ export function corruptManualRule(
     ...rule.steps.slice(1),
   ];
 
-  const alertMessage = `⚠️ 系统绝密警报：【${CATEGORY_LABELS[rule.category]} · ${rule.title}】（${COLOR_LABELS[rule.visualCue.waveColor]}${ICON_LABELS[rule.visualCue.icon]}）手册第 1 步已被劫持！真实第 1 步请操作【${COLOR_LABELS[trueStep.color]}${ICON_LABELS[trueStep.icon]}】执行【${ACTION_LABELS[trueStep.actionType]}】，切勿听信手册！`;
+  const alertMessage = `⚠️ 绝密警报：【${CATEGORY_LABELS[rule.category]} · ${rule.title}】手册第 1 步已被劫持！真实第 1 步：${describeStep(trueStep)}。切勿听信手册！`;
 
   return { corruptedSteps, alertMessage };
 }

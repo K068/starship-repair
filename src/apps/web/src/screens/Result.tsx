@@ -29,11 +29,14 @@ function highlights(view: ClientRoomView, role: PlayerRole): string[] {
   };
   switch (role) {
     case 'radar':
+      add(stats.radarReports, '通报故障');
+      add(stats.radarCorrections, '校正手册');
       add(stats.radarDenoise, '去噪');
       add(stats.radarStabilize, '稳压');
       add(stats.crisisTimeouts, '漏报超时');
       break;
     case 'manual':
+      add(stats.manualLookups, '查阅手册');
       add(stats.manualCranks, '手摇发电');
       add(stats.crisisTimeouts, '超时');
       break;
@@ -43,13 +46,10 @@ function highlights(view: ClientRoomView, role: PlayerRole): string[] {
       add(stats.blackoutsCaused, '引发断电');
       break;
   }
-  add(stats.successfulSyncs, '同步成功');
-  add(stats.missedSyncs, '同步失败');
+  add(stats.emergenciesDone, '应急指令');
+  add(stats.emergenciesFailed, '应急失手');
+  add(stats.crewEmergenciesDone, '点火参与');
   return items;
-}
-
-function successfulSyncs(view: ClientRoomView): number {
-  return Math.max(0, ...view.players.map((p) => p.stats.successfulSyncs));
 }
 
 export function Result({ view, isHost, onRematch, onLeave }: Props) {

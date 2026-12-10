@@ -40,13 +40,13 @@ export function createInitialStats(): PlayerStats {
     correctOps: 0,
     wrongOps: 0,
     blackoutsCaused: 0,
-    syncHoldCount: 0,
-    syncDelayTotalMs: 0,
-    syncDelayAvgMs: 0,
     crisisTimeouts: 0,
-    successfulSyncs: 0,
-    missedSyncs: 0,
-    radarAnnouncements: 0,
+    emergenciesDone: 0,
+    emergenciesFailed: 0,
+    crewEmergenciesDone: 0,
+    crewEmergenciesFailed: 0,
+    radarReports: 0,
+    radarCorrections: 0,
     radarDenoise: 0,
     radarStabilize: 0,
     manualLookups: 0,
@@ -132,7 +132,7 @@ export class RoomManager {
       isReady: false,
       isBot: false,
       isConnected: true,
-      isHoldingSync: false,
+      isHoldingEmergency: false,
       stats: createInitialStats(),
     };
 
@@ -160,7 +160,7 @@ export class RoomManager {
       activeCrises: [],
       activeDisrupt: null,
       radarAlerts: [],
-      syncWindow: null,
+      emergency: null,
       actionLogs: [],
       result: null,
       createdAt: now,
@@ -219,7 +219,7 @@ export class RoomManager {
       isReady: false,
       isBot: false,
       isConnected: true,
-      isHoldingSync: false,
+      isHoldingEmergency: false,
       stats: createInitialStats(),
     };
 
@@ -343,7 +343,7 @@ export class RoomManager {
       isReady: true,
       isBot: true,
       isConnected: true,
-      isHoldingSync: false,
+      isHoldingEmergency: false,
       stats: createInitialStats(),
     };
 
@@ -403,7 +403,7 @@ export class RoomManager {
     if (!room) {
       throw new RoomError('ROOM_NOT_FOUND', `房间 ${normalizedRoomId} 不存在`);
     }
-    if (room.phase === 'PLAYING' || room.phase === 'SYNC_RELEASE' || room.phase === 'BRIEFING') {
+    if (room.phase === 'PLAYING' || room.phase === 'BRIEFING') {
       throw new RoomError('INVALID_PHASE', '对局进行中无法主动离房，请等待结算');
     }
 
@@ -478,7 +478,7 @@ export class RoomManager {
 
     player.isConnected = false;
     player.socketId = null;
-    player.isHoldingSync = false;
+    player.isHoldingEmergency = false;
     room.updatedAt = Date.now();
     return { room, player };
   }
@@ -511,38 +511,30 @@ export class RoomManager {
             .sort((a, b) => a.position - b.position)
         : [];
 
-    const activeBranches = new Map(
-      room.activeCrises
-        .filter((crisis) => crisis.kind === 'sequence' && crisis.branch)
-        .map((crisis) => [crisis.ruleId, { ...crisis.branch! }]),
-    );
     const manualRules: ClientManualRule[] =
       viewer.role === 'manual'
         ? room.manualRules.map((rule) => {
-            const faults = room.activeCrises.filter((crisis) => crisis.ruleId === rule.ruleId);
+            // A correction flips the printed line back to its true first step.
+            // C is not told that it changed; only the live radar sees that.
+            const corrected = room.activeCrises.some(
+              (crisis) => crisis.ruleId === rule.ruleId && crisis.corrected,
+            );
             return {
               ruleId: rule.ruleId,
               ruleNumber: rule.ruleNumber,
               category: rule.category,
               title: rule.title,
               visualCue: rule.visualCue,
-              steps: rule.isCorrupted && rule.corruptedSteps
-                ? [...rule.corruptedSteps]
-                : [...rule.steps],
+              steps:
+                rule.isCorrupted && rule.corruptedSteps && !corrected
+                  ? [...rule.corruptedSteps]
+                  : [...rule.steps],
               condition: rule.condition
                 ? {
                     ...rule.condition,
                     altSteps: [...rule.condition.altSteps],
                   }
                 : undefined,
-              activeBranch: activeBranches.get(rule.ruleId),
-              activeFaults: faults.map((crisis) => ({
-                crisisId: crisis.crisisId,
-                callSign: crisis.callSign,
-                currentStepIndex: crisis.currentStepIndex,
-                totalSteps: crisis.steps.length,
-                deadlineAt: crisis.deadlineAt,
-              })),
             };
           })
         : [];
@@ -565,6 +557,11 @@ export class RoomManager {
             startedAt: crisis.startedAt,
             deadlineAt: crisis.deadlineAt,
             damageOnFail: crisis.damageOnFail,
+            reported: crisis.reported,
+            corrected: crisis.corrected,
+            tampered: room.manualRules.some(
+              (rule) => rule.ruleId === crisis.ruleId && rule.isCorrupted,
+            ),
             isPriority:
               room.activeCrises.length > 1 &&
               earliestCrisis?.crisisId === crisis.crisisId,
@@ -644,8 +641,8 @@ export class RoomManager {
                   ? '雷达检测到手册数据波动，请以校正指令为准'
                   : log.type === 'DISRUPT_TRIGGERED'
                     ? 'AI 捣乱事件已触发'
-                    : log.type === 'SYNC_HOLD'
-                      ? '响应同步长按'
+                  : log.type === 'EMERGENCY_HOLD'
+                    ? '按住应急按钮'
                       : log.detail.replace(/【[^】]+】/g, '【已隐藏】'),
               };
             });
@@ -685,9 +682,7 @@ export class RoomManager {
       operatorCalibration,
       activeDisrupt: visibleDisrupt,
       radarAlerts,
-      syncWindow: room.syncWindow
-        ? { ...room.syncWindow, holdingPlayerIds: [...room.syncWindow.holdingPlayerIds] }
-        : null,
+      emergency: projectEmergency(room.emergency, viewer.role),
       actionLogs,
       result: room.result
         ? {
@@ -717,4 +712,24 @@ export class RoomManager {
   getAllRooms(): RoomState[] {
     return Array.from(this.rooms.values());
   }
+}
+
+/** The current directive as this role may see it. The code stays hidden from
+ *  everyone but its holder until the holder has passed it on. */
+function projectEmergency(
+  event: RoomState['emergency'],
+  role: PlayerRole,
+): ClientRoomView['emergency'] {
+  if (!event) return null;
+  const copy: NonNullable<ClientRoomView['emergency']> = {
+    ...event,
+    code: event.code ? [...event.code] : undefined,
+    entered: [...event.entered],
+  };
+  const maySeeCode =
+    event.code === undefined ||
+    event.holderRole === role ||
+    (event.codeAnnounced && event.entererRole === role);
+  if (!maySeeCode) copy.code = undefined;
+  return copy;
 }

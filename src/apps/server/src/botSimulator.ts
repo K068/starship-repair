@@ -1,5 +1,6 @@
 import {
   VALID_ACTIONS_BY_CONTROL_TYPE,
+  type Player,
   type GameSfxTriggerPayload,
   type PlayerRole,
   type RoomState,
@@ -11,6 +12,7 @@ import {
   CATEGORY_LABELS,
   COLOR_LABELS,
   ICON_LABELS,
+  describeCue,
 } from './ruleGenerator.js';
 
 export interface BotSimulatorOptions {
@@ -30,7 +32,8 @@ interface BotRoomTracker {
   scheduledCrank: boolean;
   scheduledCalibrateKey: string | null;
   scheduledOperatorStepKey: string | null;
-  scheduledSyncKeys: Set<string>;
+  scheduledEmergencyKey: string | null;
+  scheduledEmergencyActionKey: string | null;
 }
 
 export class BotSimulator {
@@ -66,31 +69,8 @@ export class BotSimulator {
 
     const tracker = this.getOrCreateTracker(room.roomId);
 
-    if (room.phase === 'SYNC_RELEASE' && room.syncWindow?.active) {
-      const syncIndex = room.syncWindow.syncIndex;
-      for (const bot of bots) {
-        const syncKey = `${syncIndex}:${bot.clientId}`;
-        if (!bot.isHoldingSync && !tracker.scheduledSyncKeys.has(syncKey)) {
-          tracker.scheduledSyncKeys.add(syncKey);
-          this.schedule(tracker, this.scaleDelay(800, 40), () => {
-            const liveRoom = this.roomManager.getRoom(room.roomId);
-            if (
-              !liveRoom ||
-              liveRoom.phase !== 'SYNC_RELEASE' ||
-              !liveRoom.syncWindow?.active ||
-              liveRoom.syncWindow.syncIndex !== syncIndex
-            ) {
-              return;
-            }
-            try {
-              this.gameEngine.handleSyncHoldStart(liveRoom.roomId, bot.clientId);
-            } catch {
-              // ignore stale state
-            }
-          });
-        }
-      }
-      return;
+    if (room.emergency) {
+      this.handleEmergency(room, bots, tracker);
     }
 
     if (room.phase !== 'PLAYING') {
@@ -122,11 +102,13 @@ export class BotSimulator {
           });
         }
 
-        // 2. Announce new sequence crises (visual cue + frozen branch, NO ruleNumber/steps)
+        // 2. Report new sequence crises: until the radar reports one, the
+            //    handbook shows nothing active for it. This is the radar's job.
         for (const crisis of sequenceCrises) {
           if (!tracker.announcedRadarCrisisIds.has(crisis.crisisId)) {
             tracker.announcedRadarCrisisIds.add(crisis.crisisId);
-            // The server counts one announcement at spawn; the bot actually speaks it.
+            // Tampered line: tell the crew the true first step instead of the handbook's.
+            const correction = crisis.corrected ? null : this.needsCorrection(room, crisis);
             const cue = crisis.visualCue;
             const branchLabel = crisis.branch
               ? `｜分支锁定：${crisis.branch.label}`
@@ -140,9 +122,14 @@ export class BotSimulator {
               ) {
                 return;
               }
+              if (correction) {
+                this.gameEngine.handleRadarCorrection(room.roomId, bot.clientId, crisis.crisisId);
+                return;
+              }
+              this.gameEngine.handleRadarReport(room.roomId, bot.clientId, crisis.crisisId);
               this.emitSfx(room.roomId, {
                 type: 'alarm',
-                message: `🤖[${bot.name}] ${crisis.callSign} 警报！【${CATEGORY_LABELS[crisis.category]}】出现${COLOR_LABELS[cue.waveColor]}${ICON_LABELS[cue.icon]}故障（${cue.gaugeLabel}）${branchLabel}！`,
+                message: `🤖[${bot.name}] ${crisis.callSign} 警报！【${CATEGORY_LABELS[crisis.category]}】线索是${describeCue(cue)}（${cue.gaugeLabel}）${branchLabel}！`,
               });
             });
           }
@@ -190,53 +177,8 @@ export class BotSimulator {
           }
         }
 
-        // 5. When radar is a bot, give a human operator safe step corrections for a
-        // corrupted rule. The true steps never reach manual C through this channel.
-        for (const crisis of sequenceCrises) {
-          const rule = room.manualRules.find((item) => item.ruleId === crisis.ruleId);
-          if (!rule?.isCorrupted) continue;
-          const correctionKey = `${crisis.crisisId}:${crisis.currentStepIndex}`;
-          if (tracker.announcedRadarCorrectionKeys.has(correctionKey)) continue;
-          tracker.announcedRadarCorrectionKeys.add(correctionKey);
-          const stepIndex = crisis.currentStepIndex;
-
-          this.schedule(tracker, this.scaleDelay(700, 40), () => {
-            const liveRoom = this.roomManager.getRoom(room.roomId);
-            const liveCrisis = liveRoom?.activeCrises.find(
-              (c) => c.crisisId === crisis.crisisId,
-            );
-            if (
-              !liveRoom ||
-              liveRoom.phase !== 'PLAYING' ||
-              !liveCrisis ||
-              liveCrisis.currentStepIndex !== stepIndex
-            ) {
-              return;
-            }
-            const humanOperator = liveRoom.players.some(
-              (player) =>
-                player.role === 'operator' &&
-                !player.isBot &&
-                player.isConnected &&
-                player.socketId,
-            );
-            if (!humanOperator) return;
-
-            const step = liveCrisis.steps[stepIndex];
-            if (!step) return;
-            this.emitSfx(
-              room.roomId,
-              {
-                type: 'click',
-                message: `🤖[${bot.name}] ${liveCrisis.callSign} 雷达校正第 ${stepIndex + 1} 步：操作【${COLOR_LABELS[step.color]}${ICON_LABELS[step.icon]}】执行【${ACTION_LABELS[step.actionType]}】！以这条为准。`,
-                targetRole: 'operator',
-                sensitive: true,
-              },
-              'operator',
-            );
-          });
-        }
       } else if (bot.role === 'manual') {
+
         const now = this.gameEngine.getRoomNow(room.roomId);
         const isBlackout =
           room.manualBlackoutUntil !== null && now < room.manualBlackoutUntil;
@@ -265,7 +207,9 @@ export class BotSimulator {
           continue;
         }
 
-        if (primarySeq) {
+        // The handbook marks a line active only once the radar has reported it,
+        // and it prints what is written there — which for a tampered line is wrong.
+        if (primarySeq && primarySeq.reported) {
           const stepKey = `${primarySeq.crisisId}:${primarySeq.currentStepIndex}`;
           if (tracker.announcedManualStepKey !== stepKey) {
             tracker.announcedManualStepKey = stepKey;
@@ -306,6 +250,7 @@ export class BotSimulator {
               if (liveRoom.manualBlackoutUntil !== null && liveNow < liveRoom.manualBlackoutUntil) {
                 return;
               }
+              if (!liveCrisis.reported) return;
               this.emitSfx(room.roomId, {
                 type: 'click',
                 message: `🤖[${bot.name}] ${primarySeq.callSign} ${rule.title} 第 ${stepIndex + 1} 步：操作【${COLOR_LABELS[step.color]}${ICON_LABELS[step.icon]}】执行【${ACTION_LABELS[step.actionType]}】！`,
@@ -342,8 +287,9 @@ export class BotSimulator {
           }
         }
 
-        // 2. Operate earliest-deadline sequence crisis using authoritative steps
-        if (primarySeq) {
+        // 2. Do the next step of a fault the handbook has read out. The operator
+            //    bot has no other way to learn a step: it does what it is told.
+        if (primarySeq && primarySeq.reported) {
           const stepKey = `${primarySeq.crisisId}:${primarySeq.currentStepIndex}`;
           if (tracker.scheduledOperatorStepKey !== stepKey) {
             tracker.scheduledOperatorStepKey = stepKey;
@@ -364,6 +310,7 @@ export class BotSimulator {
                 return;
               }
 
+              if (!liveCrisis.reported) return;
               const expected = liveCrisis.steps[stepIndex];
               if (!expected) return;
 
@@ -427,6 +374,115 @@ export class BotSimulator {
     }
   }
 
+  /** A tampered handbook line that this fault uses and nobody has corrected yet. */
+  private needsCorrection(room: RoomState, crisis: RoomState['activeCrises'][number]): boolean {
+    if (crisis.currentStepIndex !== 0 || crisis.corrected) return false;
+    const rule = room.manualRules.find((item) => item.ruleId === crisis.ruleId);
+    return rule?.isCorrupted === true;
+  }
+
+  /** Mid-match directives and the final ignition, done by whichever bots are involved.
+   *  Each bot does one small piece per call and asks for the room again after it. */
+  private handleEmergency(room: RoomState, bots: Player[], tracker: BotRoomTracker): void {
+    const event = room.emergency;
+    if (!event) return;
+    const roomId = room.roomId;
+
+    for (const bot of bots) {
+      const isTarget = event.targetRole === bot.role;
+      const isHolder = event.holderRole === bot.role;
+      const isEnterer = event.entererRole === bot.role;
+      const inCodeStage = event.kind === 'CODE' || event.stage === 'code';
+
+      if (event.kind === 'HOLD' && isTarget) {
+        // Press the handle after a short reaction time and keep holding.
+        if (bot.isHoldingEmergency) continue;
+        const key = `${event.id}:${bot.clientId}`;
+        if (tracker.scheduledEmergencyKey === key) continue;
+        tracker.scheduledEmergencyKey = key;
+        this.schedule(tracker, this.scaleDelay(600, 40), () => {
+          if (this.liveEmergencyId(roomId) !== event.id) return;
+          try {
+            this.gameEngine.handleEmergencyHoldStart(roomId, bot.clientId);
+          } catch {
+            // ignore stale state
+          }
+        });
+      } else if (event.kind === 'TAPS' && isTarget) {
+        // One tap per call; the room change brings the next one.
+        const key = `${event.id}:${event.tapsDone}`;
+        if (tracker.scheduledEmergencyActionKey === key) continue;
+        tracker.scheduledEmergencyActionKey = key;
+        this.schedule(tracker, this.scaleDelay(220, 20), () => {
+          if (this.liveEmergencyId(roomId) !== event.id) return;
+          try {
+            this.gameEngine.handleEmergencyTap(roomId, bot.clientId);
+          } catch {
+            // ignore stale state
+          }
+        });
+      } else if ((event.kind === 'CODE' || event.kind === 'IGNITION') && inCodeStage) {
+        if (isHolder && !event.codeAnnounced && event.code) {
+          // Read the code out, then mark it as passed on.
+          const key = `${event.id}:announce`;
+          if (tracker.scheduledEmergencyKey === key) continue;
+          tracker.scheduledEmergencyKey = key;
+          this.schedule(tracker, this.scaleDelay(900, 40), () => {
+            const live = this.roomManager.getRoom(roomId)?.emergency;
+            if (live?.id !== event.id || live.stage !== 'code') return;
+            this.emitSfx(roomId, {
+              type: 'alarm',
+              message: `🤖[${bot.name}] 应急密钥是：${(event.code ?? []).map((colour) => COLOR_LABELS[colour]).join('、')}！`,
+              targetRole: event.entererRole,
+            });
+            try {
+              this.gameEngine.handleEmergencyAnnounceCode(roomId, bot.clientId);
+            } catch {
+              // ignore stale state
+            }
+          });
+        } else if (isEnterer && event.codeAnnounced && event.code) {
+          // Key in one colour per call, after the holder has passed the code on.
+          const key = `${event.id}:digit:${event.entered.length}`;
+          if (tracker.scheduledEmergencyActionKey === key) continue;
+          tracker.scheduledEmergencyActionKey = key;
+          this.schedule(tracker, this.scaleDelay(650, 30), () => {
+            const live = this.roomManager.getRoom(roomId)?.emergency;
+            if (live?.id !== event.id || live.stage !== 'code' || !live.codeAnnounced) return;
+            try {
+              this.gameEngine.handleEmergencyCodeInput(
+                roomId,
+                bot.clientId,
+                live.code![live.entered.length],
+              );
+            } catch {
+              // ignore stale state
+            }
+          });
+        }
+      } else if (event.kind === 'IGNITION' && event.stage === 'hold') {
+        // Everyone holds the ignition button together.
+        if (bot.isHoldingEmergency) continue;
+        const key = `${event.id}:hold:${bot.clientId}`;
+        if (tracker.scheduledEmergencyKey === key) continue;
+        tracker.scheduledEmergencyKey = key;
+        this.schedule(tracker, this.scaleDelay(500, 40), () => {
+          const live = this.roomManager.getRoom(roomId)?.emergency;
+          if (live?.id !== event.id || live.stage !== 'hold') return;
+          try {
+            this.gameEngine.handleEmergencyHoldStart(roomId, bot.clientId);
+          } catch {
+            // ignore stale state
+          }
+        });
+      }
+    }
+  }
+
+  private liveEmergencyId(roomId: string): string | undefined {
+    return this.roomManager.getRoom(roomId)?.emergency?.id;
+  }
+
   cleanupRoom(roomId: string): void {
     const key = roomId.trim().toUpperCase();
     const tracker = this.trackers.get(key);
@@ -461,7 +517,8 @@ export class BotSimulator {
         scheduledCrank: false,
         scheduledCalibrateKey: null,
         scheduledOperatorStepKey: null,
-        scheduledSyncKeys: new Set(),
+        scheduledEmergencyKey: null,
+        scheduledEmergencyActionKey: null,
       };
       this.trackers.set(key, tracker);
     }

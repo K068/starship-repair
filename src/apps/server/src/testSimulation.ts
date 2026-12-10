@@ -7,6 +7,7 @@ import {
   ACTION_TYPES,
   SOCKET_EVENTS,
   STATE_BROADCAST_INTERVAL_MS,
+  VALID_ACTIONS_BY_CONTROL_TYPE,
   rotateRole,
   type ActionType,
   type ClientManualRule,
@@ -16,12 +17,7 @@ import {
   type PlayerRole,
   type ServerToClientEvents,
 } from '@starship/shared';
-import {
-  ACTION_LABELS,
-  COLOR_LABELS,
-  ICON_LABELS,
-  evaluateRuleCondition,
-} from './ruleGenerator.js';
+import { evaluateRuleCondition, expectedAction } from './ruleGenerator.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -71,45 +67,6 @@ function waitFor<T>(
       }
     }, 30);
   });
-}
-
-function parseTrueStepFromAlert(
-  message: string,
-  controls: ClientRoomView['panelControls'],
-): { ruleTitle: string; controlId: string; actionType: ActionType } {
-  const titleMatch = message.match(/【[^·]+·\s*([^】]+)】/);
-  const stepMatch = message.match(/真实第 1 步请操作【(.+?)】执行【(.+?)】/);
-  if (!titleMatch || !stepMatch) {
-    throw new Error(`Unable to parse alert message: ${message}`);
-  }
-  const ruleTitle = titleMatch[1].trim();
-  const [, controlDesc, actionLabel] = stepMatch;
-
-  const matchedControl = controls.find(
-    (ctrl) => `${COLOR_LABELS[ctrl.color]}${ICON_LABELS[ctrl.icon]}` === controlDesc,
-  );
-  if (!matchedControl) {
-    throw new Error(`No matching control found for "${controlDesc}"`);
-  }
-
-  const matchedAction = ACTION_TYPES.find((act) => ACTION_LABELS[act] === actionLabel);
-  if (!matchedAction) {
-    throw new Error(`No matching actionType found for "${actionLabel}"`);
-  }
-
-  return { ruleTitle, controlId: matchedControl.id, actionType: matchedAction };
-}
-
-function findRuleByVisualCue(
-  rules: ClientManualRule[],
-  cue: ClientRoomView['activeCrises'][number]['visualCue'],
-): ClientManualRule | undefined {
-  return rules.find(
-    (rule) =>
-      rule.visualCue.icon === cue.icon &&
-      rule.visualCue.waveColor === cue.waveColor &&
-      rule.visualCue.gaugeLabel === cue.gaugeLabel,
-  );
 }
 
 async function runSimulation(): Promise<void> {
@@ -284,17 +241,10 @@ async function runSimulation(): Promise<void> {
       'P1 call sign must be present in radar view',
     );
     assert.ok(
-      manualInit.manualRules.some(
-        (rule) =>
-          rule.activeFaults.length > 0 &&
-          rule.activeFaults.every(
-            (fault) =>
-              (fault.callSign === 'ALPHA' || fault.callSign === 'BRAVO') &&
-              fault.totalSteps >= fault.currentStepIndex &&
-              fault.deadlineAt > 0,
-          ),
+      manualInit.manualRules.every(
+        (rule) => !('activeFaults' in rule) && !('activeBranch' in rule),
       ),
-      'P1 manual view must show labelled faults with step and deadline data',
+      'The handbook must never carry live fault or branch annotations',
     );
     console.log('[sim] 9-rule & anti-spoiler assertions passed (no ruleNumber/socketId leaks)');
 
@@ -321,19 +271,19 @@ async function runSimulation(): Promise<void> {
 
       const crisis = rView.activeCrises[0];
       if (crisis) {
-        const rule = findRuleByVisualCue(mView.manualRules, crisis.visualCue)!;
+        const rule = mView.manualRules.find(
+          (item) =>
+            item.visualCue.icon === crisis.visualCue.icon &&
+            item.visualCue.waveColor === crisis.visualCue.waveColor &&
+            item.visualCue.gaugeLabel === crisis.visualCue.gaugeLabel,
+        )!;
         const expectedCtrlId = rule.steps[crisis.currentStepIndex].controlId;
         const wrongCtrl = oView.panelControls.find((ctrl) => ctrl.id !== expectedCtrlId)!;
         operatorClient.socket.emit(SOCKET_EVENTS.GAME_OPERATE_CONTROL, {
           roomId,
           clientId: operatorClient.clientId,
           controlId: wrongCtrl.id,
-          actionType:
-            wrongCtrl.controlType === 'toggle'
-              ? 'toggle_on'
-              : wrongCtrl.controlType === 'valve'
-                ? 'rotate_cw'
-                : 'tap',
+          actionType: VALID_ACTIONS_BY_CONTROL_TYPE[wrongCtrl.controlType][0],
         });
         wrongCount += 1;
       }
@@ -363,8 +313,22 @@ async function runSimulation(): Promise<void> {
     let sawAct3FakeAlert = false;
     let manualSawFakeDisrupt = false;
     let solvedCorruptedRule = false;
-    const sawSyncIndices = new Set<number>();
-    const sentSyncHoldFor = new Set<string>();
+    // The radar's job, done from the radar's own screen: report each fault, and
+    // broadcast the correction when the handbook line has been tampered with.
+    const reported = new Set<string>();
+    const corrected = new Set<string>();
+    const announced = new Set<string>();
+    const holdingIgnitions = new Set<string>();
+    const heldDirectives = new Set<string>();
+    const sawEmergencyKinds = new Set<string>();
+    let lastTapAt = 0;
+    let lastCodeStepAt = 0;
+
+    const clientByRole = new Map<PlayerRole, (typeof clients)[number]>();
+    for (const c of clients) {
+      const role = views.get(c.clientId)?.selfRole;
+      if (role) clientByRole.set(role, c);
+    }
 
     const gameLoop = setInterval(() => {
       const rView = views.get(radarClient.clientId);
@@ -379,20 +343,65 @@ async function runSimulation(): Promise<void> {
         sawAct3FakeAlert = true;
       }
 
-      if (rView.phase === 'SYNC_RELEASE' && rView.syncWindow?.active) {
-        const idx = rView.syncWindow.syncIndex;
-        sawSyncIndices.add(idx);
-        for (const c of clients) {
-          const key = `${idx}:${c.clientId}`;
-          if (!sentSyncHoldFor.has(key)) {
-            sentSyncHoldFor.add(key);
-            c.socket.emit(SOCKET_EVENTS.GAME_SYNC_HOLD_START, {
+      // Directives and the finale: the crew answers with hands on the controls.
+      const event = rView.emergency;
+      if (event) {
+        sawEmergencyKinds.add(event.kind);
+        const now = Date.now();
+        if (event.kind === 'HOLD') {
+          const actor = clientByRole.get(event.targetRole ?? 'operator');
+          if (actor && !heldDirectives.has(event.id)) {
+            heldDirectives.add(event.id);
+            actor.socket.emit(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START, {
+              roomId,
+              clientId: actor.clientId,
+            });
+          }
+        } else if (event.kind === 'TAPS') {
+          const actor = clientByRole.get(event.targetRole ?? 'operator');
+          if (actor && now - lastTapAt > 90 && event.tapsDone < event.requiredTaps) {
+            lastTapAt = now;
+            actor.socket.emit(SOCKET_EVENTS.GAME_EMERGENCY_TAP, {
+              roomId,
+              clientId: actor.clientId,
+            });
+          }
+        } else if (event.stage === 'code') {
+          const holder = clientByRole.get(event.holderRole ?? 'radar');
+          const enterer = clientByRole.get(event.entererRole ?? 'operator');
+          const entererView = enterer ? views.get(enterer.clientId) : undefined;
+          const code = entererView?.emergency?.code ?? [];
+          if (holder && !event.codeAnnounced) {
+            if (!announced.has(event.id)) {
+              announced.add(event.id);
+              holder.socket.emit(SOCKET_EVENTS.GAME_EMERGENCY_ANNOUNCE_CODE, {
+                roomId,
+                clientId: holder.clientId,
+              });
+            }
+          } else if (enterer && now - lastCodeStepAt > 80) {
+            const next = code[event.entered.length];
+            if (next) {
+              lastCodeStepAt = now;
+              enterer.socket.emit(SOCKET_EVENTS.GAME_EMERGENCY_CODE_INPUT, {
+                roomId,
+                clientId: enterer.clientId,
+                color: next,
+              });
+            }
+          }
+        } else if (event.stage === 'hold') {
+          // Everyone holds the ignition button together.
+          for (const c of clients) {
+            const key = `${event.id}:${c.clientId}`;
+            if (holdingIgnitions.has(key)) continue;
+            holdingIgnitions.add(key);
+            c.socket.emit(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START, {
               roomId,
               clientId: c.clientId,
             });
           }
         }
-        return;
       }
 
       if (rView.phase !== 'PLAYING') return;
@@ -450,54 +459,74 @@ async function runSimulation(): Promise<void> {
         .sort((a, b) => a.deadlineAt - b.deadlineAt)[0];
       if (!seqCrisis) return;
 
+      // Nothing can be read out of the handbook until the radar has reported the fault.
+      if (!seqCrisis.reported) {
+        if (!reported.has(seqCrisis.crisisId)) {
+          reported.add(seqCrisis.crisisId);
+          radarClient.socket.emit(SOCKET_EVENTS.GAME_RADAR_REPORT, {
+            roomId,
+            clientId: radarClient.clientId,
+            crisisId: seqCrisis.crisisId,
+          });
+        }
+        return;
+      }
+
+      // A tampered line waits for the radar's correction before anyone acts on it.
+      const tampered = seqCrisis.tampered === true;
+      if (tampered && !seqCrisis.corrected) {
+        if (!corrected.has(seqCrisis.crisisId)) {
+          corrected.add(seqCrisis.crisisId);
+          solvedCorruptedRule = true;
+          radarClient.socket.emit(SOCKET_EVENTS.GAME_RADAR_CORRECTION, {
+            roomId,
+            clientId: radarClient.clientId,
+            crisisId: seqCrisis.crisisId,
+          });
+        }
+        return;
+      }
+
       const stepKey = `${seqCrisis.crisisId}:${seqCrisis.currentStepIndex}`;
       if (stepKey === lastSolvedKey) return;
 
-      const rule = findRuleByVisualCue(mView.manualRules, seqCrisis.visualCue);
+      const rule = mView.manualRules.find(
+        (item) =>
+          item.visualCue.icon === seqCrisis.visualCue.icon &&
+          item.visualCue.waveColor === seqCrisis.visualCue.waveColor &&
+          item.visualCue.gaugeLabel === seqCrisis.visualCue.gaugeLabel,
+      );
       if (!rule) return;
 
-      const matchingAlert = rView.radarAlerts.find((alert) =>
-        alert.message.includes(`· ${rule.title}】`),
-      );
-
-      let controlId: string;
-      let actionType: ActionType;
-
-      if (matchingAlert && seqCrisis.currentStepIndex === 0) {
-        const parsed = parseTrueStepFromAlert(matchingAlert.message, oView.panelControls);
-        controlId = parsed.controlId;
-        actionType = parsed.actionType;
-        solvedCorruptedRule = true;
-      } else {
-        let steps = rule.steps;
-        if (rule.condition) {
-          const ok = evaluateRuleCondition(rule.condition.type, {
-            shipHealth: rView.shipHealth,
-            sharedPower: rView.sharedPower,
-            panelControls: oView.panelControls,
-          });
-          const liveBranch = ok ? 'primary' : 'alternate';
-          const frozenBranch = seqCrisis.branch?.branch ?? rule.activeBranch?.branch;
-          if (frozenBranch) {
-            assert.equal(
-              frozenBranch,
-              liveBranch,
-              'Frozen branch must match a freshly evaluated branch before conditions change',
-            );
-          }
-          steps =
-            frozenBranch === 'alternate' ? rule.condition.altSteps : rule.steps;
+      let steps = rule.steps;
+      if (rule.condition) {
+        const ok = evaluateRuleCondition(rule.condition.type, {
+          shipHealth: rView.shipHealth,
+          sharedPower: rView.sharedPower,
+          panelControls: oView.panelControls,
+        });
+        const liveBranch = ok ? 'primary' : 'alternate';
+        const frozenBranch = seqCrisis.branch?.branch;
+        if (frozenBranch) {
+          assert.equal(
+            frozenBranch,
+            liveBranch,
+            'Frozen branch must match a freshly evaluated branch before conditions change',
+          );
         }
-        const step = steps[seqCrisis.currentStepIndex];
-        controlId = step.controlId;
-        actionType = step.actionType;
+        steps = frozenBranch === 'alternate' ? rule.condition.altSteps : rule.steps;
       }
+      const step = steps[seqCrisis.currentStepIndex];
+      if (!step) return;
+      // The step already names the control and the action to send.
+      const control = oView.panelControls.find((item) => item.id === step.controlId);
+      const actionType = control ? expectedAction(step, control) : step.actionType;
 
       lastSolvedKey = stepKey;
       operatorClient.socket.emit(SOCKET_EVENTS.GAME_OPERATE_CONTROL, {
         roomId,
         clientId: operatorClient.clientId,
-        controlId,
+        controlId: step.controlId,
         actionType,
       });
     }, 35);
@@ -525,8 +554,12 @@ async function runSimulation(): Promise<void> {
     assert.ok(solvedCalibration, 'Blind calibration crisis must be triggered & adjusted');
     assert.ok(finalView.overclockLevel >= 1, 'Combo overclock must trigger at least once');
     assert.ok(finalView.overclockLevel <= 3, 'Combo overclock must be capped at Lv.3');
-    assert.ok(finalView.players.every((p) => p.stats.successfulSyncs >= 3), 'All players must record successful syncs');
-    assert.ok(sawSyncIndices.has(1) && sawSyncIndices.has(2) && sawSyncIndices.has(3));
+    assert.ok(
+      finalView.players.every((p) => p.stats.crewEmergenciesDone >= 1),
+      'Every player must hold the ignition button to the end',
+    );
+    assert.ok(sawEmergencyKinds.has('IGNITION'), 'The finale must run');
+    assert.ok(sawEmergencyKinds.size >= 2, 'Mid-match directives must run too');
 
     console.log(
       `[sim] Game finished! Victory=${finalView.result.victory}, Rating=${finalView.result.rating}, FinalHP=${finalView.result.finalHealth}, OverclockLv=${finalView.overclockLevel}, Logs=${finalView.actionLogs.length}`,

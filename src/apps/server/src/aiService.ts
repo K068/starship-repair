@@ -29,7 +29,7 @@ const ROLE_LABELS: Record<PlayerRole, string> = {
 
 function buildFallbackAward(player: Player, maxWrongOps: number): AiAward {
   const stats = player.stats;
-  const { correctOps, wrongOps, blackoutsCaused, syncDelayAvgMs } = stats;
+  const { correctOps, wrongOps, blackoutsCaused } = stats;
 
   if (wrongOps >= 2 || (maxWrongOps > 0 && wrongOps === maxWrongOps)) {
     return {
@@ -94,12 +94,12 @@ function buildFallbackAward(player: Player, maxWrongOps: number): AiAward {
     };
   }
 
-  if (syncDelayAvgMs >= 2000) {
+  if (stats.emergenciesFailed >= 1) {
     return {
       role: player.role,
       playerName: player.name,
       title: '慢半拍选手',
-      roast: `同步泄压平均延迟 ${syncDelayAvgMs}ms，差点送队友上天。`,
+      roast: `应急指令失手 ${stats.emergenciesFailed} 次，差点把应急泵按成定点爆破。`,
     };
   }
 
@@ -108,7 +108,7 @@ function buildFallbackAward(player: Player, maxWrongOps: number): AiAward {
       role: player.role,
       playerName: player.name,
       title: '人肉警报器',
-      roast: `播报 ${stats.radarAnnouncements} 次警报，喊哑了半条银河系。`,
+      roast: `通报 ${stats.radarReports} 次故障、校正 ${stats.radarCorrections} 次假手册，喊哑了半条银河系。`,
     };
   }
 
@@ -241,8 +241,8 @@ export function buildUserPrompt(room: RoomState): string {
     const s = p.stats;
     return [
       `- 岗位：${p.role} / ${ROLE_LABELS[p.role]}${p.isBot ? ' / AI机器人' : ''}`,
-      `正确=${s.correctOps}，失误=${s.wrongOps}，黑屏=${s.blackoutsCaused}，同步平均延迟=${s.syncDelayAvgMs}ms`,
-      `岗位贡献：播报=${s.radarAnnouncements}，去噪=${s.radarDenoise}，稳压=${s.radarStabilize}，查表=${s.manualLookups}，手摇=${s.manualCranks}`,
+      `正确=${s.correctOps}，失误=${s.wrongOps}，黑屏=${s.blackoutsCaused}，应急完成=${s.emergenciesDone}，应急失手=${s.emergenciesFailed}`,
+      `岗位贡献：通报=${s.radarReports}，校正=${s.radarCorrections}，去噪=${s.radarDenoise}，稳压=${s.radarStabilize}，查表=${s.manualLookups}，手摇=${s.manualCranks}`,
     ].join('；');
   });
 
@@ -253,21 +253,22 @@ export function buildUserPrompt(room: RoomState): string {
   const keyEvents = Object.entries(eventCounts)
     .map(([type, count]) => `${type}×${count}`)
     .join('、');
-  // How far apart the three crew members pressed the sync button, averaged per player.
-  const syncSamples = room.players.filter((p) => p.stats.syncHoldCount > 0);
-  const syncSpreadMs = syncSamples.length
-    ? Math.round(
-        (Math.max(...syncSamples.map((p) => p.stats.syncDelayAvgMs)) -
-          Math.min(...syncSamples.map((p) => p.stats.syncDelayAvgMs))) *
-          10,
-      ) / 10
-    : 0;
+  // Directives handled and missed. The ignition counters are mirrored into every
+  // player, so take one representative value instead of summing them.
+  const total = (pick: (stats: Player['stats']) => number): number =>
+    room.players.reduce((sum, p) => sum + pick(p.stats), 0);
+  const crewOf = (pick: (stats: Player['stats']) => number): number =>
+    room.players.length > 0 ? Math.max(...room.players.map((p) => pick(p.stats)), 0) : 0;
+  const emergenciesDone = total((s) => s.emergenciesDone) + crewOf((s) => s.crewEmergenciesDone);
+  const emergenciesFailed = total((s) => s.emergenciesFailed) + crewOf((s) => s.crewEmergenciesFailed);
+  const radarReports = total((s) => s.radarReports);
+  const radarCorrections = total((s) => s.radarCorrections);
 
   return [
     `对局结果：${room.result?.victory ? '跃迁胜利' : '炸船失败'}，评级：${room.result?.rating ?? 'F'}，剩余血量：${room.result?.finalHealth ?? room.shipHealth}%，耗时：${room.result?.elapsedSec ?? room.elapsedSec}秒`,
     '以下是脱敏后的聚合统计，不含玩家昵称、规则答案或原始日志：',
     ...playerLines,
-    `同步时间差：${syncSpreadMs}ms（三人按下同步按钮的平均间隔）`,
+    `应急指令：完成 ${emergenciesDone} 次，失手 ${emergenciesFailed} 次；雷达通报故障 ${radarReports} 次，广播手册校正 ${radarCorrections} 次`,
     `关键事件类型计数：${keyEvents || '无'}`,
     '',
     '请严格输出如下 JSON（不要包含 Markdown 代码块或任何额外解释；奖项顺序和 role 必须与上面岗位一致）：',

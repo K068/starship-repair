@@ -83,16 +83,16 @@ function testRatingAndOverclockCap(): void {
   perfect.shipHealth = 100;
   perfect.elapsedSec = 100;
   for (const player of perfect.players) {
-    player.stats = { ...createInitialStats(), syncHoldCount: 3, syncDelayAvgMs: 300 };
+    player.stats = createInitialStats();
   }
-  perfect.players.find((p) => p.role === 'radar')!.stats.radarAnnouncements = 2;
+  perfect.players.find((p) => p.role === 'radar')!.stats.radarReports = 2;
   perfect.players.find((p) => p.role === 'manual')!.stats.manualLookups = 2;
   assert.equal(computeRatingForRoom(perfect, true), 'S', 'Flawless fast victory earns S');
   const passiveCrew = createSampleRoom();
   passiveCrew.shipHealth = 100;
   passiveCrew.elapsedSec = 100;
   for (const player of passiveCrew.players) {
-    player.stats = { ...createInitialStats(), syncHoldCount: 3, syncDelayAvgMs: 300 };
+    player.stats = createInitialStats();
   }
   assert.equal(
     computeRatingForRoom(passiveCrew, true),
@@ -107,7 +107,7 @@ function testRatingAndOverclockCap(): void {
   sloppy.players[1].stats.blackoutsCaused = 2;
   for (const player of sloppy.players) {
     player.stats.crisisTimeouts = 2;
-    player.stats.missedSyncs = 1;
+    player.stats.emergenciesFailed = 1;
   }
   const sloppyRating = computeRatingForRoom(sloppy, true);
   assert.ok(
@@ -149,12 +149,10 @@ function createSampleRoom(): RoomState {
         isReady: true,
         isBot: false,
         isConnected: true,
-        isHoldingSync: false,
+        isHoldingEmergency: false,
         stats: {
           ...createInitialStats(),
-          syncHoldCount: 3,
-          syncDelayTotalMs: 2400,
-          syncDelayAvgMs: 800,
+          radarReports: 2,
         },
       },
       {
@@ -166,15 +164,13 @@ function createSampleRoom(): RoomState {
         isReady: true,
         isBot: false,
         isConnected: true,
-        isHoldingSync: false,
+        isHoldingEmergency: false,
         stats: {
           ...createInitialStats(),
           correctOps: 9,
           wrongOps: 3,
           blackoutsCaused: 1,
-          syncHoldCount: 3,
-          syncDelayTotalMs: 2700,
-          syncDelayAvgMs: 900,
+          emergenciesDone: 2,
         },
       },
       {
@@ -186,12 +182,10 @@ function createSampleRoom(): RoomState {
         isReady: true,
         isBot: true,
         isConnected: true,
-        isHoldingSync: false,
+        isHoldingEmergency: false,
         stats: {
           ...createInitialStats(),
-          syncHoldCount: 3,
-          syncDelayTotalMs: 2400,
-          syncDelayAvgMs: 800,
+          manualLookups: 3,
         },
       },
     ],
@@ -200,7 +194,7 @@ function createSampleRoom(): RoomState {
     activeCrises: [],
     activeDisrupt: null,
     radarAlerts: [],
-    syncWindow: null,
+    emergency: null,
     actionLogs: [
       {
         id: 'l1',
@@ -216,20 +210,20 @@ function createSampleRoom(): RoomState {
         id: 'l2',
         timestamp: now - 20000,
         elapsedSec: 82,
-        type: 'SYNC_SUCCESS',
-        detail: '第 2 次同步泄压成功',
+        type: 'EMERGENCY_SUCCESS',
+        detail: '应急手柄已稳住',
       },
       {
         id: 'l3',
         timestamp: now,
         elapsedSec: 102,
         type: 'GAME_END',
-        detail: '全员同步点火成功，拼夕夕号顺利完成曲速跃迁！（评级 B）',
+        detail: '曲速点火成功，拼夕夕号顺利完成曲速跃迁！（评级 B）',
       },
     ],
     result: {
       victory: true,
-      reason: '全员同步点火成功，拼夕夕号顺利完成曲速跃迁！',
+      reason: '曲速点火成功，拼夕夕号顺利完成曲速跃迁！',
       rating: 'B',
       finalHealth: 55,
       elapsedSec: 102,
@@ -261,7 +255,7 @@ function testStrictReportValidationAndDesensitization(sampleRoom: RoomState): vo
   assert.ok(!prompt.includes('AI-手册君'), 'LLM prompt must not include player names');
   assert.ok(!prompt.includes('触发 C 端停电黑屏'), 'LLM prompt must not include raw action logs');
   assert.ok(prompt.includes('radarAnnouncements') === false, 'Use readable labels, not raw keys');
-  assert.ok(prompt.includes('播报='), 'Aggregated role contributions must be present');
+  assert.ok(prompt.includes('通报='), 'Aggregated role contributions must be present');
 
   const valid = JSON.stringify({
     headline: '船长笑不动了',
@@ -474,16 +468,97 @@ async function testBotEndToEnd(): Promise<void> {
     });
     await waitFor(() => latestView?.phase === 'PLAYING', 'bot game started after briefing');
 
-    // Human ONLY helps hold sync during SYNC_RELEASE; bots handle radar, manual & controls
-    const sentSync = new Set<number>();
-    const syncHelper = setInterval(() => {
-      if (
-        latestView?.phase === 'SYNC_RELEASE' &&
-        latestView.syncWindow?.active &&
-        !sentSync.has(latestView.syncWindow.syncIndex)
-      ) {
-        sentSync.add(latestView.syncWindow.syncIndex);
-        socket!.emit(SOCKET_EVENTS.GAME_SYNC_HOLD_START, {
+    // The human is the radar here, so they do the radar's job by hand: report each
+    // fault, broadcast the correction for a tampered line, and hold the ignition
+    // button with the bots. Bots are the manual and the operator.
+    const reported = new Set<string>();
+    const corrected = new Set<string>();
+    const heldIgnitions = new Set<string>();
+    const answeredDirectives = new Set<string>();
+    const announcedCodes = new Set<string>();
+    let heldSince: number | null = null;
+    let lastTapAt = 0;
+    let lastCodeAt = 0;
+    const radarHelper = setInterval(() => {
+      if (!latestView || latestView.phase !== 'PLAYING') return;
+      for (const crisis of latestView.activeCrises) {
+        if (crisis.kind !== 'sequence') continue;
+        const tampered = crisis.tampered === true;
+        if (!crisis.reported && !reported.has(crisis.crisisId)) {
+          reported.add(crisis.crisisId);
+          socket!.emit(SOCKET_EVENTS.GAME_RADAR_REPORT, {
+            roomId,
+            clientId: 'human-captain',
+            crisisId: crisis.crisisId,
+          });
+        }
+        if (tampered && !crisis.corrected && !corrected.has(crisis.crisisId)) {
+          corrected.add(crisis.crisisId);
+          socket!.emit(SOCKET_EVENTS.GAME_RADAR_CORRECTION, {
+            roomId,
+            clientId: 'human-captain',
+            crisisId: crisis.crisisId,
+          });
+        }
+      }
+      // Directives aimed at the human radar: hold, tap, or pass the code on.
+      const event = latestView.emergency;
+      if (event) {
+        if (event.kind === 'HOLD' && event.targetRole === 'radar') {
+          const key = `hold:${event.id}`;
+          if (!answeredDirectives.has(key)) {
+            answeredDirectives.add(key);
+            socket!.emit(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START, {
+              roomId,
+              clientId: 'human-captain',
+            });
+          }
+        } else if (event.kind === 'TAPS' && event.targetRole === 'radar') {
+          if (event.tapsDone < event.requiredTaps && Date.now() - lastTapAt > 90) {
+            lastTapAt = Date.now();
+            socket!.emit(SOCKET_EVENTS.GAME_EMERGENCY_TAP, {
+              roomId,
+              clientId: 'human-captain',
+            });
+          }
+        } else if (event.stage === 'code') {
+          if (
+            event.holderRole === 'radar' &&
+            !event.codeAnnounced &&
+            !announcedCodes.has(event.id)
+          ) {
+            announcedCodes.add(event.id);
+            socket!.emit(SOCKET_EVENTS.GAME_EMERGENCY_ANNOUNCE_CODE, {
+              roomId,
+              clientId: 'human-captain',
+            });
+          } else if (event.entererRole === 'radar' && event.code && event.codeAnnounced) {
+            const next = event.code[event.entered.length];
+            if (next && Date.now() - lastCodeAt > 90) {
+              lastCodeAt = Date.now();
+              socket!.emit(SOCKET_EVENTS.GAME_EMERGENCY_CODE_INPUT, {
+                roomId,
+                clientId: 'human-captain',
+                color: next,
+              });
+            }
+          }
+        }
+      }
+      // The finale needs all three hands on the ignition button at once.
+      const ignition = latestView.emergency;
+      if (ignition?.kind === 'IGNITION' && ignition.stage === 'hold') {
+        if (!heldIgnitions.has(ignition.id)) {
+          heldIgnitions.add(ignition.id);
+          heldSince = Date.now();
+          socket!.emit(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START, {
+            roomId,
+            clientId: 'human-captain',
+          });
+        }
+      } else if (heldSince !== null) {
+        heldSince = null;
+        socket!.emit(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_END, {
           roomId,
           clientId: 'human-captain',
         });
@@ -497,10 +572,10 @@ async function testBotEndToEnd(): Promise<void> {
           latestView.result?.reportStatus === 'ready' &&
           latestView.result.report !== null,
         'game finishes and battle report ready',
-        25000,
+        30000,
       );
     } finally {
-      clearInterval(syncHelper);
+      clearInterval(radarHelper);
     }
 
     assert.equal(errors.length, 0, `Unexpected errors: ${JSON.stringify(errors)}`);
