@@ -14,7 +14,7 @@ import {
 } from '@starship/shared';
 import { getSocket, type TypedSocket } from './net.ts';
 import { ROLE_META, remainSec } from './meta.ts';
-import { Shell, Hud, Feed } from './ui.tsx';
+import { Shell, Hud } from './ui.tsx';
 import { RadarEnd } from './ends/RadarEnd.tsx';
 import { OperatorEnd } from './ends/OperatorEnd.tsx';
 import { ManualEnd } from './ends/ManualEnd.tsx';
@@ -41,12 +41,6 @@ const STORAGE_CLIENT_ID = 'starship_client_id';
 const STORAGE_NAME = 'starship_player_name';
 const STORAGE_ROOM_ID = 'starship_room_id';
 
-interface FeedItem {
-  id: number;
-  at: string;
-  message: string;
-}
-
 function getOrCreateClientId(): string {
   const existing = sessionStorage.getItem(STORAGE_CLIENT_ID);
   if (existing) return existing;
@@ -65,11 +59,8 @@ export default function App() {
   const [view, setView] = useState<ClientRoomView | null>(null);
   /** Wall-clock arrival of the last authoritative state; used to spot a stalled link. */
   const stateReceivedAtRef = useRef(Date.now());
-  /** Latest room state, readable from event handlers that run outside the render. */
-  const latestViewRef = useRef<ClientRoomView | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [feeds, setFeeds] = useState<FeedItem[]>([]);
   const [shake, setShake] = useState<'' | 'shake' | 'shake2'>('');
   const [autoJoinRoomId, setAutoJoinRoomId] = useState<string>(() => roomIdFromURL());
   /* 门户页：主机进来先看规则和二维码，点按钮才进大厅；扫码进来的人直接进玩家界面 */
@@ -186,7 +177,6 @@ export default function App() {
     socket.on(SOCKET_EVENTS.GAME_STATE_UPDATE, ({ state }) => {
       pending = state;
       stateReceivedAtRef.current = Date.now();
-      latestViewRef.current = state;
       // Backgrounded tabs pause requestAnimationFrame; on a phone whose screen
       // locked mid-match that would freeze the whole board. Apply pushes direct.
       if (document.visibilityState === 'hidden') {
@@ -196,18 +186,12 @@ export default function App() {
       if (rafId === null) rafId = requestAnimationFrame(flushState);
     });
 
+    // 音效只保留船体真的出事的反馈（操作失误 / 断电 / 爆炸 / 胜利）。
+    // 通报、完成一步、稳压成功这类状态提示不再上屏也不发声，交给队内语音。
     socket.on(SOCKET_EVENTS.GAME_SFX_TRIGGER, (payload) => {
       playServer(payload.type as SfxType);
       if (payload.type === 'error') kick('shake');
       if (payload.type === 'explosion') kick('shake2');
-      if (payload.message) {
-        // Label the line with match time, not the phone clock: three phones rarely agree.
-        const at = `${Math.floor(latestViewRef.current?.elapsedSec ?? 0)}s`;
-        setFeeds((prev) => [
-          { id: Date.now() + Math.random(), at, message: payload.message! },
-          ...prev.slice(0, 4),
-        ]);
-      }
     });
 
     socket.on(SOCKET_EVENTS.GAME_ERROR, ({ message }) => setErrorMsg(message));
@@ -330,7 +314,6 @@ export default function App() {
     }
     sessionStorage.removeItem(STORAGE_ROOM_ID);
     setView(null);
-    setFeeds([]);
     void leaveVoice();
     socketRef.current?.disconnect();
     socketRef.current?.connect();
@@ -400,10 +383,8 @@ export default function App() {
       crit={crit}
       win={view?.phase === 'RESULT' && !!view.result?.victory}
       shake={shake}
+      overlay={<VoiceButton />}
     >
-      {/* 语音开关：服务端没配 TRTC 时组件自己返回 null，不占位 */}
-      <VoiceButton />
-
       {/* 顶栏 */}
       {view && !showPortal ? (
         <Hud
@@ -427,7 +408,7 @@ export default function App() {
               {view.activeDisrupt && view.phase === 'PLAYING' && (
                 <span className="tag red">{view.activeDisrupt.label}</span>
               )}
-              {!connected && <span className="tag red">断线重连中</span>}
+              {!connected && <span className="tag red">正在重连</span>}
               {stale && connected && <span className="tag red">连接不稳定</span>}
             </>
           }
@@ -451,14 +432,12 @@ export default function App() {
         </div>
       )}
 
-      <Feed items={feeds} />
-
       {/* 建房 / 扫码加入的等待态 */}
       {!view && (
         <div className="plate center" style={{ padding: '34px 12px' }}>
-          <div className="strong">正在准备房间…</div>
+          <div className="strong">正在创建房间…</div>
           <div className="tiny muted" style={{ marginTop: 6 }}>
-            {connected ? '服务端正在分配房间号' : '正在连接服务器'}
+            {connected ? '正在分配房间号' : '正在连接服务器'}
           </div>
         </div>
       )}
@@ -513,16 +492,16 @@ export default function App() {
             {ROLE_META[view.selfRole].desc}
           </div>
           <div className="row wrap tiny" style={{ justifyContent: 'center', gap: 6 }}>
-            <span className="tag">120 秒 · 四幕</span>
-            <span className="tag">A 报故障代号</span>
-            <span className="tag">C 查手册念步骤</span>
-            <span className="tag">B 照口令操作</span>
-            <span className="tag">危急时完成应急指令</span>
+            <span className="tag">{GAME_DURATION_SEC} 秒 · 四幕</span>
+            <span className="tag">A 报线索</span>
+            <span className="tag">C 查手册</span>
+            <span className="tag">B 听令操作</span>
+            <span className="tag">中途有应急指令</span>
           </div>
           <div className="tiny muted" style={{ marginTop: 12 }}>
             {view.briefingDismissedBy.includes(clientId)
               ? '等队友读完…'
-              : '读完后点下面按钮，全体确认或 3 秒后自动开始'}
+              : '点「开始抢修」确认；全员确认或 3 秒后自动开始'}
           </div>
           <button
             type="button"
@@ -531,7 +510,7 @@ export default function App() {
             disabled={view.briefingDismissedBy.includes(clientId)}
             onClick={dismissBriefing}
           >
-            {view.briefingDismissedBy.includes(clientId) ? '✅ 已确认' : '读完了，开始抢修'}
+            {view.briefingDismissedBy.includes(clientId) ? '✅ 已确认' : '开始抢修'}
           </button>
         </div>
       )}
@@ -606,7 +585,7 @@ export default function App() {
             aria-pressed={muted}
             title={muted ? '打开声音' : '静音'}
           >
-            {muted ? '🔇 静音中' : '🔊 声音开'}
+            {muted ? '🔇 静音' : '🔊 声音'}
           </button>
         </div>
       )}

@@ -1,7 +1,7 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
-import type { ClientRoomView, ControlColor, ControlItem } from '@starship/shared';
-import { EmergencyPanel, RoleLine } from '../ui.tsx';
-import { COLOR_HEX, TYPE_GLYPH, iconSvg, remainSec } from '../meta.ts';
+import { useState, type CSSProperties } from 'react';
+import type { ClientRoomView, ControlColor, ControlItem, ControlType } from '@starship/shared';
+import { EmergencyPanel } from '../ui.tsx';
+import { COLOR_HEX, remainSec } from '../meta.ts';
 import { playLocal } from '../audio.ts';
 
 interface Props {
@@ -18,9 +18,12 @@ interface Props {
 /**
  * B · 疯狂操作手.
  *
- * Eight wordless controls cut from one mold: four keys, two switches and two
- * knobs. Their colours are shuffled every match. B never sees a fault; the
- * crew on voice tells him which colour to touch and what to do with it.
+ * Eight wordless controls in three hardware zones: a 2×2 key bank, two tall
+ * switch bays, and two oversized valve wells. No icons or printed symbols —
+ * colour + control type is the whole identifier. Colours are unique inside
+ * each zone, so "red button / blue switch / green valve" always means one
+ * physical control. B never sees a fault; the crew on voice tells him what
+ * to touch and what to do.
  */
 export function OperatorEnd({
   view,
@@ -37,11 +40,18 @@ export function OperatorEnd({
   const feedback = view.lastOperationFeedback;
   const feedbackFresh = feedback !== null && view.serverNow - feedback.at <= 1000;
   const doubleCost = view.activeDisrupt?.type === 'DOUBLE_POWER_COST';
+  const controlsOf = (controlType: ControlType) =>
+    view.panelControls
+      .filter((control) => control.controlType === controlType)
+      .sort((a, b) => a.position - b.position);
+  const buttons = controlsOf('button');
+  const toggles = controlsOf('toggle');
+  const valves = controlsOf('valve');
+  const overclock = Math.max(0, Math.min(3, view.overclockLevel));
+  const hullPct = Math.max(0, Math.min(100, view.shipHealth));
 
   return (
     <>
-      <RoleLine role="operator" note="8 个控件 · 4 键 2 开关 2 旋钮 · 听 C 报控件" />
-
       <EmergencyPanel
         view={view}
         onHoldStart={onEmergencyHoldStart}
@@ -61,7 +71,7 @@ export function OperatorEnd({
             </span>
           </div>
           <div className="small" style={{ margin: '7px 0' }}>
-            {cal.inZone ? '✅ 压力在目标区间，保持住' : '压力不在区间，听 A 指挥调压'}
+            {cal.inZone ? '✅ 已在目标区间，保持' : '未在目标区间，听 A 指挥'}
           </div>
           <div className="bar green">
             <i style={{ width: `${Math.max(0, Math.min(100, cal.progress * 100))}%` }} />
@@ -101,40 +111,63 @@ export function OperatorEnd({
         {feedbackFresh && feedback
           ? feedback.correct
             ? `✅ ${feedback.callSign} 第 ${feedback.stepIndex}/${feedback.totalSteps} 步正确`
-            : `❌ 操作不对 · 电力 -${doubleCost ? 45 : 25}%`
+            : `❌ 操作错误 · 电力 -${doubleCost ? 45 : 25}%`
           : ''}
       </div>
 
-      {/* The console: one molded panel, eight seated controls */}
+      {/* The console: one molded panel with three different hardware zones */}
       <div className="panelbox grow">
         <div className="opmeta">
-          <span>操作台 · 同一套模具</span>
-          <span>布局 V{view.panelLayoutVersion}</span>
+          <span>操作台 · 按键/开关/旋钮</span>
+          <span>面板 V{view.panelLayoutVersion}</span>
         </div>
         <div className="opgrid">
-          {view.panelControls.map((control) => (
+          {buttons.map((control, index) => (
             <ControlCard
               key={control.id}
               control={control}
+              area={`b${index + 1}`}
+              seat="btnseat"
               enabled={inGame}
               onOperate={onOperate}
             />
           ))}
-        </div>
-        <div className="opslots" aria-hidden="true">
-          <i className="s1" />
-          <i className="s2" />
-          <i className="s3" />
-        </div>
-        <div className="oppressure" aria-hidden="true">
-          <i />
+          {toggles.map((control, index) => (
+            <ControlCard
+              key={control.id}
+              control={control}
+              area={`t${index + 1}`}
+              seat="toggleseat"
+              enabled={inGame}
+              onOperate={onOperate}
+            />
+          ))}
+          {valves.map((control, index) => (
+            <ControlCard
+              key={control.id}
+              control={control}
+              area={`v${index + 1}`}
+              seat="valveseat"
+              enabled={inGame}
+              onOperate={onOperate}
+            />
+          ))}
+          {/* 超频等级 + 船体：三格灯随连击超频点亮，红窗显示剩余船体 */}
+          <div className="opgauge" style={{ gridArea: 'g' }} aria-hidden="true">
+            <span className="oglights">
+              {[0, 1, 2].map((index) => (
+                <i key={index} className={index < overclock ? 'on' : undefined} />
+              ))}
+            </span>
+            <span className="ogbar">
+              <i style={{ width: `${hullPct}%` }} />
+            </span>
+          </div>
         </div>
       </div>
 
       <div className="tiny muted center">
-        开关点上半开 / 下半关 · 旋钮点左半逆时针 / 右半顺时针
-        <br />
-        你看不到任何故障 —— 听 C 把 A 的线索翻译成「红色闪电，顺时针转」再动手
+        开关：上半开、下半关；旋钮：左半逆时针、右半顺时针
       </div>
     </>
   );
@@ -143,16 +176,23 @@ export function OperatorEnd({
 /** One physical control: a dark seat, a thick key, one part on its face. */
 function ControlCard({
   control,
+  area,
+  seat,
   enabled,
   onOperate,
 }: {
   control: ControlItem;
+  area: string;
+  seat: 'btnseat' | 'toggleseat' | 'valveseat';
   enabled: boolean;
   onOperate: (controlId: string, actionType: string) => void;
 }) {
-  const style = { '--key': COLOR_HEX[control.color] } as CSSProperties;
+  const style = {
+    '--key': COLOR_HEX[control.color],
+    gridArea: area,
+  } as CSSProperties;
   return (
-    <div className={`kseat${enabled ? '' : ' off'}`} style={style}>
+    <div className={`kseat ${seat}${enabled ? '' : ' off'}`} style={style}>
       {control.controlType === 'button' ? (
         <ButtonKey control={control} enabled={enabled} onOperate={onOperate} />
       ) : null}
@@ -163,33 +203,6 @@ function ControlCard({
         <ValveKey control={control} enabled={enabled} onOperate={onOperate} />
       ) : null}
     </div>
-  );
-}
-
-/** Shared face furniture: the black icon and the wordless action hint. */
-function FaceChrome({
-  control,
-  small,
-  children,
-}: {
-  control: ControlItem;
-  small?: boolean;
-  children?: ReactNode;
-}) {
-  return (
-    <>
-      <span
-        className={`kicon${small ? ' small' : ''}`}
-        style={{ '--icon-hole': COLOR_HEX[control.color] } as CSSProperties}
-        dangerouslySetInnerHTML={{
-          __html: iconSvg(control.icon, control.color, small ? 18 : 38, true, '#111114'),
-        }}
-      />
-      {children}
-      <span className="khint" aria-hidden="true">
-        {TYPE_GLYPH[control.controlType]}
-      </span>
-    </>
   );
 }
 
@@ -214,9 +227,7 @@ function ButtonKey({
         onOperate(control.id, 'tap');
       }}
     >
-      <span className="kface">
-        <FaceChrome control={control}>{null}</FaceChrome>
-      </span>
+      <span className="kface" />
     </button>
   );
 }
@@ -241,16 +252,12 @@ function ToggleKey({
   return (
     <div className={`okey togglekey${on ? ' on' : ''}`}>
       <span className="kface">
-        <FaceChrome control={control} small>
-          <span className="kswitch" aria-hidden="true">
-            <span className="kgroove">
-              <span className="kknob" />
-              <span className="klamp" />
-            </span>
-            <span className="kdash a" />
-            <span className="kdash b" />
+        <span className="kswitch" aria-hidden="true">
+          <span className="kgroove">
+            <span className="kknob" />
+            <span className="klamp" />
           </span>
-        </FaceChrome>
+        </span>
       </span>
       <button
         type="button"
@@ -289,14 +296,12 @@ function ValveKey({
   return (
     <div className={`okey valvekey${enabled ? '' : ' off'}`}>
       <span className="kface">
-        <FaceChrome control={control} small>
-          <span className="kwell" aria-hidden="true">
-            <span className="kticks" />
-            <span className="kknob2" style={{ transform: `rotate(${angle}deg)` }}>
-              <span />
-            </span>
+        <span className="kwell" aria-hidden="true">
+          <span className="kticks" />
+          <span className="kknob2" style={{ transform: `rotate(${angle}deg)` }}>
+            <span />
           </span>
-        </FaceChrome>
+        </span>
       </span>
       <button
         type="button"

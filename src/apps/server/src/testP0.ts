@@ -319,6 +319,17 @@ function testCipherIsSeparateFromConsole(): void {
       (rule) => `${rule.visualCue.waveColor}|${rule.visualCue.icon}`,
     );
 
+    for (const controlType of ['button', 'toggle', 'valve'] as const) {
+      const colors = panelControls
+        .filter((control) => control.controlType === controlType)
+        .map((control) => control.color);
+      assert.equal(
+        new Set(colors).size,
+        colors.length,
+        `Colours must be unique inside the ${controlType} zone`,
+      );
+    }
+
     assert.equal(new Set(cues).size, manualRules.length, 'Every rule must have a unique cue');
     for (const rule of manualRules) {
       assert.equal(

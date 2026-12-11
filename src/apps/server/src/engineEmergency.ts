@@ -139,7 +139,7 @@ export function startIgnition(room: RoomState, host: EmergencyHost): void {
   room.emergency = event;
   room.activeCrises = [];
   for (const player of room.players) player.isHoldingEmergency = false;
-  host.log('EMERGENCY_START', '开启曲速点火：输入点火密钥，然后三人一起按住');
+  host.log('EMERGENCY_START', '曲速点火：输入密钥后三人一起按住');
   host.announce('🚀 曲速点火！雷达员念出点火密钥，操作手输入，然后三人一起按住点火钮！');
 }
 
@@ -149,29 +149,31 @@ export function taskFor(event: EmergencyEvent, role: PlayerRole): string {
   switch (event.kind) {
     case 'HOLD':
       return event.targetRole === role
-        ? '按住应急手柄，不要松手'
-        : `${name(event.targetRole)}在稳住应急手柄，你们继续抢修`;
+        ? '按住手柄 2 秒，不要松手'
+        : `${name(event.targetRole)}正在稳住手柄，其他人继续抢修`;
     case 'TAPS': {
-      if (event.targetRole !== role) return `${name(event.targetRole)}在启动应急泵，你们继续抢修`;
+      if (event.targetRole !== role) {
+        return `${name(event.targetRole)}正在启动应急泵，其他人继续抢修`;
+      }
       const left = Math.max(0, event.requiredTaps - event.tapsDone);
-      return left > 0 ? `狂点应急泵，还要点 ${left} 下` : '应急泵已启动';
+      return left > 0 ? `连点应急泵 ${left} 下` : '应急泵已启动';
     }
     case 'CODE':
     case 'IGNITION':
       if (event.kind === 'IGNITION' && event.stage === 'hold') {
-        return '三人一起按住点火钮，不要松手';
+        return '三人一起按住点火钮';
       }
       if (event.holderRole === role) {
         return event.codeAnnounced
           ? '密钥已传达，等队友输入'
-          : `把密钥念给${name(event.entererRole)}，念完点「已传达」`;
+          : `把密钥念给 ${name(event.entererRole)}`;
       }
       if (event.entererRole === role) {
         return event.codeAnnounced
           ? '按顺序输入密钥'
-          : `听${name(event.holderRole)}念密钥，然后按顺序输入`;
+          : `听 ${name(event.holderRole)} 的密钥并输入`;
       }
-      return `等${name(event.holderRole)}和${name(event.entererRole)}处理密钥`;
+      return `等 ${name(event.holderRole)} 和 ${name(event.entererRole)} 处理密钥`;
   }
 }
 
@@ -222,7 +224,7 @@ export function tap(room: RoomState, host: EmergencyHost, role: PlayerRole, clie
   event.tapsDone += 1;
   event.progress = Math.min(1, event.tapsDone / event.requiredTaps);
   if (event.tapsDone >= event.requiredTaps) {
-    succeed(room, host, '应急泵启动成功', clientId);
+    succeed(room, host, '应急泵已启动', clientId);
   }
 }
 
@@ -245,7 +247,7 @@ export function inputCode(
     event.progress = 0;
     host.log(
       'EMERGENCY_FAIL',
-      `密钥第 ${event.entered.length + 1} 位输错，从头输入，船体 -${WRONG_COLOUR_HEALTH_COST}`,
+      `密钥输错，从头再输，船体 -${WRONG_COLOUR_HEALTH_COST}`,
       clientId,
     );
     host.announce(`❌ 密钥输错，从头再输（船体 -${WRONG_COLOUR_HEALTH_COST}）`, role);
@@ -264,11 +266,11 @@ export function inputCode(
     event.progress = 0;
     for (const player of room.players) player.isHoldingEmergency = false;
     runtime.allHeldSince = null;
-    host.log('EMERGENCY_HOLD', '点火密钥正确，等待全员长按', clientId);
+    host.log('EMERGENCY_HOLD', '点火密钥正确，等待三人按住', clientId);
     host.announce('🔓 点火密钥正确！三人一起按住点火钮！');
     return;
   }
-  succeed(room, host, '应急密钥输入正确', clientId);
+  succeed(room, host, '应急密钥正确', clientId);
 }
 
 /** The code holder passes the code on. Only then may the enterer's screen show it. */
@@ -320,7 +322,7 @@ export function tickEmergency(
   if (host.simNow < event.deadlineAt) return 'running';
 
   if (event.kind === 'IGNITION') {
-    host.log('EMERGENCY_FAIL', event.stage === 'code' ? '点火密钥未能及时输入' : '三人未能一起按满');
+    host.log('EMERGENCY_FAIL', event.stage === 'code' ? '点火密钥超时' : '三人未按住点火钮');
     room.emergency = null;
     for (const player of room.players) {
       player.isHoldingEmergency = false;
@@ -329,7 +331,7 @@ export function tickEmergency(
     return 'ignition_failed';
   }
 
-  host.log('EMERGENCY_FAIL', `${KIND_TITLES[event.kind]}超时未完成，船体 -${event.damageOnFail}`);
+  host.log('EMERGENCY_FAIL', `${KIND_TITLES[event.kind]}超时，船体 -${event.damageOnFail}`);
   const target = room.players.find((player) =>
     event.kind === 'CODE'
       ? event.entererRole === player.role

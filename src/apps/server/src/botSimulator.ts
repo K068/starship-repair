@@ -11,7 +11,7 @@ import {
   ACTION_LABELS,
   CATEGORY_LABELS,
   COLOR_LABELS,
-  ICON_LABELS,
+  CONTROL_TYPE_LABELS,
   describeCue,
 } from './ruleGenerator.js';
 
@@ -253,7 +253,7 @@ export class BotSimulator {
               if (!liveCrisis.reported) return;
               this.emitSfx(room.roomId, {
                 type: 'click',
-                message: `🤖[${bot.name}] ${primarySeq.callSign} ${rule.title} 第 ${stepIndex + 1} 步：操作【${COLOR_LABELS[step.color]}${ICON_LABELS[step.icon]}】执行【${ACTION_LABELS[step.actionType]}】！`,
+                message: `🤖[${bot.name}] ${primarySeq.callSign} ${rule.title} 第 ${stepIndex + 1} 步：操作【${COLOR_LABELS[step.color]}${CONTROL_TYPE_LABELS[step.controlType]}】执行【${ACTION_LABELS[step.actionType]}】！`,
               });
             });
           }

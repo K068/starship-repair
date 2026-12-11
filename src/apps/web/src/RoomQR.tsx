@@ -52,12 +52,12 @@ export function RoomQR({ roomId, size = 168 }: RoomQRProps) {
         <canvas ref={canvasRef} width={size} height={size} />
       </div>
       <div className="qrcap">
-        队友用手机扫这个码直接进房
+        队友扫码直接进房
         <div className="qrurl">{joinURL(roomId)}</div>
       </div>
       {IN_WECHAT && (
         <div className="qrnote">
-          微信内置浏览器会拦截 http / 局域网地址。请点右上角「⋯」→「在浏览器打开」再扫码。
+          微信内打不开局域网地址。请点右上角「⋯」→「在浏览器打开」后扫码。
         </div>
       )}
     </div>

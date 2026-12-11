@@ -657,7 +657,7 @@ function testRoleScopedViewsAndRoomLeave(): void {
     'Operator tamper log must not expose exact rule details',
   );
   assert.equal(manualView.actionLogs.length, 0, 'Manual does not receive spoiler logs');
-  assert.equal(operatorView.activeDisrupt?.description, '雷达发现手册数据波动，请以随后口述的校正指令为准。');
+  assert.equal(operatorView.activeDisrupt?.description, '手册数据有异常，以 A 的口述校正为准。');
   assert.equal(manualView.activeDisrupt, null, 'Manual must not see fake-manual disrupt');
   assert.ok(
     [radarView, operatorView, manualView].every(

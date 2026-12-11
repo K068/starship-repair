@@ -76,7 +76,7 @@ body {
   background:
     linear-gradient(180deg, var(--cream-hi) 0%, var(--cream) 48%, #e6decd 100%);
   box-shadow:
-    0 9px 0 var(--cream-wall),
+    0 0 0 8px var(--cream-wall),
     0 16px 26px rgba(0, 0, 0, 0.48),
     inset 0 3px 0 rgba(255, 255, 255, 0.7),
     inset 0 -1px 0 rgba(0, 0, 0, 0.08);
@@ -85,12 +85,23 @@ body {
   height: calc(100vh - 38px);
   height: calc(100dvh - 38px);
   min-height: 0;
+  overflow: hidden;
+}
+
+/* 真正滚动的是机身里的内胆；螺丝、警示条和语音按钮留在机身上。 */
+.frame-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+  padding-bottom: 12px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
-.frame::-webkit-scrollbar { display: none; }
+.frame-scroll::-webkit-scrollbar { display: none; }
 
 /* 角色色条在 V4 退出机身，只留在标签与角色行里 */
 .frame::before { display: none; }
@@ -132,38 +143,8 @@ body {
   box-shadow: 0 3px 5px rgba(0, 0, 0, 0.32);
 }
 .hz.top { margin: 0 30px; }
-.hz.bottom { margin-top: 8px; }
-
-/* ---------- 角色行：面板上一枚深色小铭牌 ---------- */
-.roleline {
-  align-self: center;
-  gap: 7px;
-  padding: 3px 11px;
-  border: 3px solid var(--ink);
-  border-radius: 9px;
-  background: linear-gradient(180deg, var(--metal-hi), var(--metal-lo));
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.1),
-    0 3px 5px rgba(0, 0, 0, 0.3);
-  color: #e3ddcf;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.5px;
-}
-.roleline b {
-  padding: 1px 7px;
-  border: 2px solid var(--ink);
-  border-radius: 5px;
-  background: var(--role, #888);
-  color: var(--ink);
-  font-size: 11px;
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.28);
-}
-.roleline i {
-  font-size: 10px;
-  font-style: normal;
-  color: #9ba3ad;
-}
+/* 底部那条和顶部一样给四角螺丝让位，上下两条才会左右对齐 */
+.hz.bottom { margin: 8px 30px 0; }
 
 /* ---------- 顶栏：机身铭牌槽 ---------- */
 .hud {
@@ -339,29 +320,40 @@ body {
   line-height: 1.5;
 }
 
-.feed {
-  border: 2.5px solid var(--ink);
-  border-radius: 9px;
-  background: #171c23;
-  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.55);
-  max-height: 50px;
+/* ---------- 雷达长按：信号锁定进度条 ---------- */
+.radar-hold {
+  position: relative;
   overflow: hidden;
-  padding: 5px 9px;
-  font-size: 11.5px;
-  line-height: 1.55;
+  isolation: isolate;
 }
-.feed div {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.radar-hold .holdfill {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  background: rgba(255, 255, 255, 0.22);
+  transition: width 90ms linear;
+  pointer-events: none;
 }
-.feed div:first-child { color: var(--yellow); font-weight: 800; }
-.feed div:not(:first-child) { color: #8f97a2; }
+.radar-hold.holding .holdfill {
+  width: 100%;
+  transition: width var(--hold-ms, 1000ms) linear;
+}
+.radar-hold .holdlabel {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
 
 /* ---------- 雷达牌：一块嵌进面板的暗色仪表屏 ---------- */
 .sign {
-  flex: 1;
+  /* 内容多的时候不要压缩雷达牌：让它保持内容高度，外层内胆负责滚动，
+     否则故障卡会溢出到下面的「同时还有」面板上。 */
+  flex: 1 0 auto;
   min-height: 0;
+  overflow: hidden;
   justify-content: center;
   gap: 6px;
   padding: 12px 12px 34px;
@@ -543,8 +535,15 @@ body {
   flex: 1;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-rows: 90px;
-  gap: 8px;
+  grid-template-rows: repeat(4, clamp(70px, 11.5vh, 92px)) 26px;
+  /* 左上 2×2 按键区，右上两条 1×2 开关井，下方两个 2×2 大旋钮 */
+  grid-template-areas:
+    "b1 b2 t1 t2"
+    "b3 b4 t1 t2"
+    "v1 v1 v2 v2"
+    "v1 v1 v2 v2"
+    "g  g  g  g";
+  gap: 7px;
   align-content: center;
   min-height: 0;
 }
@@ -560,6 +559,96 @@ body {
     inset 0 -1px 0 rgba(255, 255, 255, 0.07);
 }
 .kseat.off { opacity: 0.58; }
+
+/* 三种控件三种坐姿：方键、竖长开关、大圆阀 */
+.kseat.btnseat {
+  border-radius: 13px;
+}
+.kseat.btnseat .kface {
+  top: 3px;
+  right: 3px;
+  bottom: 6px;
+  left: 3px;
+  border-radius: 9px;
+}
+.kseat.toggleseat {
+  padding: 5px 4px;
+  border-radius: 19px;
+}
+.kseat.toggleseat .kface {
+  top: 4px;
+  right: 4px;
+  bottom: 7px;
+  left: 4px;
+  border-radius: 15px;
+}
+.kseat.toggleseat .kswitch {
+  height: 98px;
+  margin-top: 2px;
+}
+.kseat.toggleseat .kgroove {
+  width: 36px;
+  height: 88px;
+  border-radius: 18px;
+}
+.kseat.toggleseat .kknob {
+  height: 30px;
+  border-radius: 10px;
+}
+.kseat.toggleseat .okey.on .kknob {
+  transform: translateY(-52px);
+}
+.kseat.toggleseat .klamp {
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+}
+/* 上下两端的塑料帽不再空着：各压一枚圆形指示垫，箭头就是垫上的凹刻 */
+.kseat.toggleseat .kface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 60% 26% at 50% 12%, rgba(0, 0, 0, 0.09), transparent 70%),
+    radial-gradient(ellipse 60% 26% at 50% 88%, rgba(0, 0, 0, 0.09), transparent 70%);
+}
+.kseat.valveseat {
+  padding: 7px;
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 50% 42%, #2c343e 0 46%, #1e242b 72%),
+    #232931;
+}
+.kseat.valveseat .kface {
+  top: 5px;
+  right: 5px;
+  bottom: 8px;
+  left: 5px;
+  border-radius: 19px;
+}
+.kseat.valveseat .kwell {
+  width: 96px;
+  height: 96px;
+  margin-top: 2px;
+}
+.kseat.valveseat .kticks {
+  border-width: 3px;
+}
+.kseat.valveseat .kknob2 {
+  width: 68px;
+  height: 68px;
+}
+.kseat.valveseat .kknob2 span {
+  width: 48px;
+  height: 6px;
+  margin: -3px 0 0 -24px;
+}
+.kseat.valveseat .vhalf {
+  font-size: 13px;
+}
 
 .okey {
   position: relative;
@@ -614,35 +703,6 @@ body {
 /* 阀键的两半热区要能点到 */
 .okey.valvekey .kface { pointer-events: none; }
 
-.kicon {
-  display: grid;
-  place-items: center;
-  height: 38px;
-  margin-top: 1px;
-  pointer-events: none;
-}
-.kicon svg {
-  width: 38px;
-  height: 38px;
-  overflow: visible;
-}
-.kicon.small {
-  height: 16px;
-  margin: 0;
-}
-.kicon.small svg {
-  width: 16px;
-  height: 16px;
-}
-.khint {
-  margin-top: 1px;
-  height: 8px;
-  font: 900 8.5px/1 var(--font-num);
-  letter-spacing: 0.5px;
-  color: rgba(11, 11, 13, 0.62);
-  pointer-events: none;
-}
-
 /* 开关：深槽 + 塑料滑块 + 状态灯 */
 .kswitch {
   position: relative;
@@ -695,17 +755,6 @@ body {
   background: #7cfc8a;
   box-shadow: 0 0 5px rgba(124, 252, 138, 0.65);
 }
-.kdash {
-  position: absolute;
-  left: calc(50% + 18px);
-  width: 2.5px;
-  height: 7px;
-  border-radius: 2px;
-  background: rgba(0, 0, 0, 0.32);
-}
-.kdash.a { top: 9px; }
-.kdash.b { bottom: 9px; }
-
 /* 旋钮：圆井 + 细刻度 + 同色塑料钮 + 一字槽 */
 .kwell {
   position: relative;
@@ -770,14 +819,14 @@ body {
 }
 .vhalf.left {
   left: 0;
-  place-items: center start;
-  padding: 0 0 0 5px;
+  place-items: end center;
+  padding: 0 0 12px;
   border-radius: 12px 0 0 12px;
 }
 .vhalf.right {
   right: 0;
-  place-items: center end;
-  padding: 0 5px 0 0;
+  place-items: end center;
+  padding: 0 0 12px;
   border-radius: 0 12px 12px 0;
 }
 .vhalf:active:not(:disabled) { background: rgba(0, 0, 0, 0.1); }
@@ -806,74 +855,90 @@ body {
   bottom: 0;
   border-radius: 0 0 12px 12px;
 }
-/* 上/下拨的提示：贴在键面右缘的小箭头，不抢图标 */
+/* 上/下拨的提示：键面正中一枚压入式圆垫，箭头刻在垫上 */
 .thalf::after {
   position: absolute;
-  right: 5px;
-  color: rgba(11, 11, 13, 0.52);
-  font-size: 11px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.1);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.3),
+    0 1px 0 rgba(255, 255, 255, 0.24);
+  color: rgba(11, 11, 13, 0.62);
+  font-size: 9px;
   line-height: 1;
 }
 .thalf.up::after {
   content: '▲';
-  top: 6px;
+  top: 4px;
 }
 .thalf.down::after {
   content: '▼';
-  bottom: 8px;
+  bottom: 7px;
 }
 .thalf:active:not(:disabled) { background: rgba(0, 0, 0, 0.08); }
 .thalf:disabled { cursor: not-allowed; }
 
-/* 状态槽：三条贴在面板上的色带，补足下半区的机器密度 */
-.opslots {
-  flex: none;
+/* 右下角的状态模块：三枚指示灯 + 一条压进面板的红色窗 */
+.opgauge {
   display: flex;
-  gap: 7px;
-  margin-top: 2px;
-}
-.opslots i {
-  flex: 1;
-  height: 14px;
-  border: 2px solid var(--ink);
-  border-radius: 6px;
-  box-shadow:
-    inset 0 3px 0 rgba(255, 255, 255, 0.32),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.2);
-}
-.opslots .s1 {
-  background:
-    linear-gradient(115deg, rgba(255, 255, 255, 0.4) 0 18%, transparent 18% 100%),
-    var(--yellow);
-}
-.opslots .s2 {
-  background:
-    linear-gradient(115deg, rgba(255, 255, 255, 0.4) 0 18%, transparent 18% 100%),
-    var(--blue);
-}
-.opslots .s3 {
-  background:
-    linear-gradient(115deg, rgba(255, 255, 255, 0.4) 0 18%, transparent 18% 100%),
-    var(--green);
-}
-
-/* 底部泄压条：一条压进面板的红色窗 */
-.oppressure {
-  flex: none;
-  height: 12px;
-  padding: 2px;
-  border: 2px solid var(--ink);
-  border-radius: 6px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 10px;
   background: #181d23;
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.7),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+.oglights {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+}
+.oglights i {
+  flex: 1;
+  height: 10px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.2);
+  opacity: 0.2;
+  filter: saturate(0.3);
+  transition: opacity 180ms ease, filter 180ms ease;
+}
+.oglights i:nth-child(1) { background: var(--yellow); }
+.oglights i:nth-child(2) { background: var(--blue); }
+.oglights i:nth-child(3) { background: var(--green); }
+.oglights i.on {
+  opacity: 1;
+  filter: none;
+}
+.ogbar {
+  display: block;
+  flex: 1.4;
+  height: 8px;
+  padding: 1px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  background: #0e1216;
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7);
 }
-.oppressure i {
+.ogbar i {
   display: block;
-  width: 62%;
+  width: 100%;
   height: 100%;
-  border-radius: 3px;
+  border-radius: 2px;
   background: linear-gradient(180deg, #ff6a5e, #d92b20);
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25);
+  transition: width 240ms ease;
 }
 
 /* 操作结果槽 */
@@ -903,7 +968,7 @@ body {
   opacity: 1;
 }
 .opfb.bad { color: #ff9a8f; }
-.frame > .tiny.muted { color: #6b6557; }
+.frame-scroll > .tiny.muted { color: #6b6557; }
 
 .calplate {
   border-color: var(--yellow);
@@ -917,7 +982,7 @@ body {
 /* ---------- 手册：纸 + 条目激活态 ---------- */
 .bookwrap {
   min-height: 0;
-  padding: 8px;
+  padding: 6px;
   border: var(--stroke) solid var(--ink);
   border-radius: 16px;
   background: linear-gradient(180deg, #37404c, #2c333d);
@@ -928,7 +993,7 @@ body {
 }
 .book {
   min-height: 0;
-  padding-bottom: 10px;
+  padding: 10px 8px 6px;
   border: 3px solid var(--ink);
   border-radius: 9px;
   background: linear-gradient(180deg, #eee2c7, #e3d3b2);
@@ -936,26 +1001,27 @@ body {
     inset 0 0 0 2px rgba(255, 255, 255, 0.32),
     inset 0 -8px 16px rgba(120, 90, 40, 0.16);
 }
-/* The note and page number belong after the rules, not floating over them. */
-.book .note {
-  position: static;
-  margin-top: 10px;
-  padding: 6px 0 0;
-  background: none;
-  transform: none;
+.book .manual-list {
+  gap: 6px;
+  padding: 0 4px;
 }
+/* The page number belongs after the rules, not floating over them. */
 .book .pg {
   position: static;
   margin-top: 2px;
   text-align: center;
 }
 .manual-rule {
+  gap: 2px;
+  padding: 5px 7px;
   border: 2px solid rgba(95, 72, 40, 0.35);
   border-radius: 8px;
   background: rgba(255, 252, 242, 0.58);
 }
+.msteps {
+  gap: 2px 8px;
+}
 .mwave { font-size: 14px; font-weight: 900; }
-.book .note { color: #7b6646; }
 .book .pg { color: #7b6646; }
 
 /* 断电：黑屏，不扫描 */
@@ -1167,9 +1233,21 @@ body {
 
 /* ---------- 窄屏 ---------- */
 @media (max-width: 359px) {
-  .opgrid { grid-auto-rows: 78px; gap: 6px; }
-  .kicon { height: 32px; }
-  .kicon svg { width: 32px; height: 32px; }
+  .opgrid {
+    grid-template-rows: repeat(4, 76px) 24px;
+    gap: 6px;
+  }
+  .kseat.toggleseat .kswitch { height: 82px; }
+  .kseat.toggleseat .kgroove { width: 32px; height: 74px; }
+  .kseat.toggleseat .kknob { height: 25px; }
+  .kseat.toggleseat .okey.on .kknob { transform: translateY(-43px); }
+  .kseat.valveseat .kwell { width: 82px; height: 82px; }
+  .kseat.valveseat .kknob2 { width: 58px; height: 58px; }
+  .kseat.valveseat .kknob2 span {
+    width: 40px;
+    height: 5px;
+    margin: -2.5px 0 0 -20px;
+  }
   .sign .cd { font-size: 40px; }
   .plate.sign h1 { font-size: 38px; }
 }

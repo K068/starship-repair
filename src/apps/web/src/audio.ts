@@ -287,9 +287,11 @@ export function playLocal(type: LocalSfx): void {
 /* ───────── 服务端下发的音效 ───────── */
 
 /**
- * Sounds the server broadcasts during a match. Six of them are library files
- * (Kenney, CC0, see public/sfx/LICENSE-Kenney.txt). `click` stays silent on
- * purpose: the server sends it for every correct step to every player.
+ * Sounds the server broadcasts during a match. Only real consequences of the
+ * ship being damaged are audible: a wrong operation, a blackout, an explosion
+ * or a victory. Informational cues (`click`, `alarm`, `sync_ok`) stay silent on
+ * purpose — reporting a fault, finishing a step or stabilizing the radar is
+ * communicated by the crew over voice, not by a notification chime.
  */
 export function playServer(type: string): void {
   try {
@@ -301,6 +303,8 @@ export function playServer(type: string): void {
         playFile(type as SfxType);
         break;
       case 'click':
+      case 'alarm':
+      case 'sync_ok':
         break;
       default:
         if (type in SFX_FILES) playFile(type as SfxType);
@@ -369,23 +373,46 @@ function playFile(type: SfxType): void {
 }
 
 /* ───────── 背景音乐 ─────────
-   原创的太空歌剧风格：D 小调 i–VI–III–VII 循环。
-   大厅只有铺底和弦 + 慢速号角；对局中叠加八分音符脉冲与鼓点制造紧张；
-   结算只留铺底。整体音量压在 BGM_VOLUME，不抢人声。 */
+   两条完全不同的曲子，不只是加减层：
+   - 大厅：D 大调 D–Bm–G–A，慢速正弦/三角波铺底 + 稀疏高音钟，温暖、无脉冲；
+   - 对局：D 小调 Dm–Bb–F–C，锯齿波铺底 + 心跳低音 + 铜管号角，紧张、有推力；
+   - 结算：回到 D 大调，只留铺底和钟声。
+   整体音量压在 BGM_VOLUME，不抢人声。 */
 
 type BgmMode = 'lobby' | 'play' | 'result';
 
-const BPM = 92;
-const BEAT = 60 / BPM;
-const BAR = BEAT * 4;
+const BGM_BPM: Record<BgmMode, number> = {
+  lobby: 72,
+  play: 92,
+  result: 76,
+};
 
-/** 每两小节一个和弦：频率组（Hz） */
-const CHORDS: number[][] = [
+function beatOf(mode: BgmMode): number {
+  return 60 / BGM_BPM[mode];
+}
+
+function barOf(mode: BgmMode): number {
+  return beatOf(mode) * 4;
+}
+
+/** 大厅/结算：D 大调，每两小节一个和弦，频率组（Hz） */
+const MAJOR_CHORDS: number[][] = [
+  [146.83, 220.0, 293.66, 369.99], // D   : D3 A3 D4 F#4
+  [123.47, 185.0, 246.94, 293.66], // Bm  : B2 F#3 B3 D4
+  [98.0, 146.83, 196.0, 246.94], // G   : G2 D3 G3 B3
+  [110.0, 164.81, 220.0, 277.18], // A   : A2 E3 A3 C#4
+];
+
+/** 对局：D 小调，每两小节一个和弦，频率组（Hz） */
+const MINOR_CHORDS: number[][] = [
   [146.83, 220.0, 293.66, 349.23], // Dm  : D3 A3 D4 F4
   [116.54, 174.61, 233.08, 293.66], // Bb  : Bb2 F3 Bb3 D4
   [174.61, 261.63, 349.23, 440.0], // F   : F3 C4 F4 A4
   [130.81, 196.0, 261.63, 329.63], // C   : C3 G3 C4 E4
 ];
+
+const PLAY_BEAT = beatOf('play');
+const PLAY_BAR = barOf('play');
 
 /** 号角动机（原创）：四句，每句两小节。单位是拍。 */
 const FANFARE: { f: number; beats: number; at: number }[] = (() => {
@@ -408,59 +435,88 @@ const FANFARE: { f: number; beats: number; at: number }[] = (() => {
   ];
   const out: { f: number; beats: number; at: number }[] = [];
   seq.forEach((phrase, pIdx) => {
-    let cursor = pIdx * 2 * BAR;
+    let cursor = pIdx * 2 * PLAY_BAR;
     for (const [name, beats] of phrase) {
       out.push({ f: n(name), beats, at: cursor });
-      cursor += beats * BEAT;
+      cursor += beats * PLAY_BEAT;
     }
   });
   return out;
 })();
 
-const LOOP_LEN = CHORDS.length * 2 * BAR;
-
 let bgmMode: BgmMode = 'lobby';
 let bgmOn = false;
 let timer: number | null = null;
 let loopStart = 0;
-let scheduledUntil = 0;
+/** Absolute AudioContext time of the next bar downbeat. */
+let nextBarAt = 0;
 
-function scheduleBar(from: number, to: number): void {
-  // 铺底和弦：慢起慢收的锯齿波 + 低通，像弦乐长音
-  for (let t = from; t < to; t += BAR) {
-    const idx = Math.floor(t / (2 * BAR)) % CHORDS.length;
-    const chord = CHORDS[idx];
+function scheduleBar(fromAbs: number, toAbs: number): void {
+  const c = ctx;
+  if (!c) return;
+  const now = c.currentTime;
+  const atOf = (abs: number) => Math.max(0, abs - now);
+  const isPlay = bgmMode === 'play';
+  const bar = barOf(bgmMode);
+  const beat = beatOf(bgmMode);
+  const chords = isPlay ? MINOR_CHORDS : MAJOR_CHORDS;
+
+  for (let t = fromAbs; t < toAbs; t += bar) {
+    const idx = Math.floor((t - loopStart) / (2 * bar)) % chords.length;
+    const chord = chords[idx];
+
+    if (isPlay) {
+      // 对局：锯齿波长音像弦乐，低频更硬，叠一个心跳。
+      for (const f of chord) {
+        tone({
+          f, d: bar * 1.15, type: 'sawtooth', gain: 0.052, attack: bar * 0.3, at: atOf(t), bus: 'bgm', lp: 950,
+        });
+      }
+      tone({ f: chord[0] / 2, d: bar * 0.95, type: 'sine', gain: 0.15, attack: 0.04, at: atOf(t), bus: 'bgm' });
+      for (let b = 0; b < 2; b++) {
+        const hit = t + b * beat * 2;
+        if (hit >= toAbs) break;
+        tone({ f: 82, f2: 55, d: 0.22, type: 'sine', gain: 0.1, at: atOf(hit), bus: 'bgm' });
+      }
+      continue;
+    }
+
+    // 大厅 / 结算：D 大调，正弦铺底 + 三角波高八度泛音，慢起慢收，没有脉冲。
     for (const f of chord) {
       tone({
-        f, d: BAR * 1.15, type: 'sawtooth', gain: 0.055, attack: BAR * 0.3, at: t, bus: 'bgm', lp: 950,
+        f, d: bar * 1.35, type: 'sine', gain: 0.05, attack: bar * 0.36, at: atOf(t), bus: 'bgm', lp: 1600,
+      });
+      tone({
+        f: f * 2, d: bar * 1.2, type: 'triangle', gain: 0.009, attack: bar * 0.4, at: atOf(t), bus: 'bgm', lp: 2400,
       });
     }
-    // 根音低音，稳住底盘
-    tone({ f: chord[0] / 2, d: BAR * 0.95, type: 'sine', gain: 0.16, attack: 0.04, at: t, bus: 'bgm' });
+    tone({ f: chord[0] / 2, d: bar * 1.05, type: 'sine', gain: 0.065, attack: 0.08, at: atOf(t), bus: 'bgm' });
 
-    if (bgmMode === 'play') {
-      // 对局只留「心跳」：每小节两下很轻的低音脉冲。
-      // 之前这里是八分音符脉冲 + 鼓点 + 踩镲，每秒响三下，
-      // 叠上三端音效就是不停的「铃铃铃」，全部砍掉。
-      for (let b = 0; b < 2; b++) {
-        const at = t + b * BEAT * 2;
-        if (at >= to) break;
-        tone({ f: 82, f2: 55, d: 0.22, type: 'sine', gain: 0.1, at, bus: 'bgm' });
-      }
+    // 每小节一声很轻的高音钟，给大厅一点呼吸感；不构成需要跟唱的旋律。
+    const bellAt = t + beat * 2.5;
+    if (bellAt < toAbs) {
+      tone({
+        f: chord[3] * 2,
+        d: beat * 2.4,
+        type: 'sine',
+        gain: 0.014,
+        attack: 0.04,
+        at: atOf(bellAt),
+        bus: 'bgm',
+      });
     }
   }
 
-  // 号角动机：三角波 + 低通 + 很浅的颤音，像远处的铜管而不是合成器。
-  // 只在对局和结算出现；大厅只留铺底和弦，否则等人时一直有旋律在耳朵里转。
-  if (bgmMode === 'lobby') return;
+  // 号角动机只属于对局。大厅和结算只留铺底与钟声，不然等人时旋律一直在转。
+  if (!isPlay) return;
   for (const note of FANFARE) {
     const abs = loopStart + note.at;
-    if (abs < from || abs >= to) continue;
-    const d = note.beats * BEAT * 0.92;
+    if (abs < fromAbs || abs >= toAbs) continue;
+    const d = note.beats * PLAY_BEAT * 0.92;
     tone({
-      f: note.f, d, type: 'triangle', gain: 0.05, attack: 0.08, at: abs, bus: 'bgm', lp: 1500, vib: 2.2,
+      f: note.f, d, type: 'triangle', gain: 0.05, attack: 0.08, at: atOf(abs), bus: 'bgm', lp: 1500, vib: 2.2,
     });
-    tone({ f: note.f / 2, d, type: 'sine', gain: 0.03, attack: 0.1, at: abs, bus: 'bgm' });
+    tone({ f: note.f / 2, d, type: 'sine', gain: 0.03, attack: 0.1, at: atOf(abs), bus: 'bgm' });
   }
 }
 
@@ -468,32 +524,41 @@ function pump(): void {
   const c = ctx;
   if (!c || !bgmOn) return;
   const horizon = c.currentTime + 0.6;
-  if (scheduledUntil < c.currentTime) {
+  const bar = barOf(bgmMode);
+  if (nextBarAt < c.currentTime) {
     // 掉队了（页面被挂起过）：从现在重新起一轮
     loopStart = c.currentTime + 0.05;
-    scheduledUntil = loopStart;
+    nextBarAt = loopStart;
   }
-  while (scheduledUntil < horizon) {
-    const next = Math.min(horizon, scheduledUntil + BAR);
-    scheduleBar(scheduledUntil - loopStart, next - loopStart);
-    scheduledUntil = next;
+  while (nextBarAt < horizon) {
+    scheduleBar(nextBarAt, nextBarAt + bar);
+    nextBarAt += bar;
   }
 }
 
 export function startBgm(mode: BgmMode = 'lobby'): void {
   const c = ensure();
   if (!c) return;
+  if (bgmOn) {
+    setBgmMode(mode);
+    return;
+  }
   bgmMode = mode;
-  if (bgmOn) return;
   bgmOn = true;
   loopStart = c.currentTime + 0.08;
-  scheduledUntil = loopStart;
+  nextBarAt = loopStart;
   timer = window.setInterval(pump, 180);
   pump();
 }
 
 export function setBgmMode(mode: BgmMode): void {
+  if (bgmMode === mode) return;
   bgmMode = mode;
+  // 切曲时从新曲子的第一小节重新起拍，别把大厅的和弦尾巴带进对局。
+  if (bgmOn && ctx) {
+    loopStart = ctx.currentTime + 0.08;
+    nextBarAt = loopStart;
+  }
 }
 
 export function stopBgm(): void {

@@ -25,22 +25,22 @@ export function Portal({ view, connected, onEnterLobby, onJoinByCode }: Props) {
     <>
       {/* 招牌 */}
       <div className="plate sign">
-        <div className="kicker">3 人非对称信息协同抢修派对游戏</div>
+        <div className="kicker">3 人语音协作 · 各看一屏</div>
         <h1>
           错位视野
           <small>星际破船抢修队 · 曲速点火篇</small>
         </h1>
         <div className="row" style={{ justifyContent: 'center', gap: 6, marginTop: 6 }}>
-          <span className="tag hl">{GAME_DURATION_SEC} 秒</span>
+          <span className="tag hl">{GAME_DURATION_SEC} 秒一局</span>
           <span className="tag">3 人同局</span>
-          <span className="tag">3 端界面</span>
-          <span className="tag">四幕剧情</span>
+          <span className="tag">各看一屏</span>
+          <span className="tag">四幕</span>
         </div>
       </div>
 
       {IN_WECHAT && (
         <div className="alert">
-          微信内置浏览器会拦截 http 和局域网地址。请点右上角「⋯」→「在浏览器打开」再扫码。
+          微信内打不开局域网地址。请点右上角「⋯」→「在浏览器打开」后扫码。
         </div>
       )}
 
@@ -64,18 +64,18 @@ export function Portal({ view, connected, onEnterLobby, onJoinByCode }: Props) {
 
         <div className="row" style={{ justifyContent: 'center', marginTop: 10 }}>
           <button type="button" className="btn block" disabled={!connected} onClick={onEnterLobby}>
-            🧑‍✈️ 我是房主 · 进入登船大厅
+            🧑‍✈️ 进入大厅（房主）
           </button>
         </div>
         <div className="tiny muted center" style={{ marginTop: 6 }}>
-          队友扫完码会直接进到选角界面。你进大厅后可以换角色、加 AI 补位。
+          队友扫码后直接进大厅。你可以换角色、加 AI 补位。
         </div>
       </div>
 
       {/* 规则 */}
       <div className="paper">
         <div className="strong" style={{ fontSize: 15, marginBottom: 8 }}>
-          📖 怎么玩
+          📖 玩法
         </div>
         <Rules />
       </div>
@@ -83,7 +83,7 @@ export function Portal({ view, connected, onEnterLobby, onJoinByCode }: Props) {
       {/* 兜底：扫不了码的人 */}
       <div className="plate">
         <button type="button" className="btn sm ghost block" onClick={() => setManual((v) => !v)}>
-          {manual ? '收起' : '📱 手机扫不了码？手动输入房间号'}
+          {manual ? '收起' : '📱 扫不了码？手动输入房间号'}
         </button>
         {manual && (
           <div className="row" style={{ marginTop: 8 }}>

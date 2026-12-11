@@ -28,7 +28,7 @@ import {
   ACTION_LABELS,
   CATEGORY_LABELS,
   COLOR_LABELS,
-  ICON_LABELS,
+  CONTROL_TYPE_LABELS,
   corruptManualRule,
   createCalibrationCrisisData,
   createMatchPlan,
@@ -180,21 +180,21 @@ export class GameEngine {
   startGame(roomId: string, clientId: string, skipBriefing = false): RoomState {
     const room = this.requireRoom(roomId);
     if (room.phase !== 'LOBBY') {
-      throw new RoomError('INVALID_PHASE', '当前房间不在大厅状态，无法开始游戏');
+      throw new RoomError('INVALID_PHASE', '现在不能开始游戏');
     }
 
     const caller = this.requirePlayer(room, clientId);
     if (!caller.isHost) {
-      throw new RoomError('NOT_HOST', '只有房主可以开始游戏');
+      throw new RoomError('NOT_HOST', '只有房主能开始游戏');
     }
     if (room.players.length < MAX_PLAYERS) {
       throw new RoomError(
         'NOT_ENOUGH_PLAYERS',
-        `需要 ${MAX_PLAYERS} 名玩家才能起飞（当前 ${room.players.length}/${MAX_PLAYERS}）`,
+        `还差 ${MAX_PLAYERS - room.players.length} 人才能起飞`,
       );
     }
     if (!room.players.every((player) => player.isReady)) {
-      throw new RoomError('PLAYERS_NOT_READY', '还有队友未准备就绪');
+      throw new RoomError('PLAYERS_NOT_READY', '还有队友没准备');
     }
 
     this.stopRoomTimer(room.roomId);
@@ -293,7 +293,7 @@ export class GameEngine {
     const room = this.requireRoom(roomId);
     const runtime = this.runtimes.get(room.roomId);
     if (!runtime || room.phase !== 'BRIEFING') {
-      throw new RoomError('INVALID_PHASE', '当前不在赛前简报阶段');
+      throw new RoomError('INVALID_PHASE', '现在不在赛前简报');
     }
     const caller = this.requirePlayer(room, clientId);
     this.roomManager.dismissBriefing(room.roomId, clientId, room);
@@ -328,7 +328,7 @@ export class GameEngine {
 
     const player = this.requirePlayer(room, clientId);
     if (player.role !== 'operator') {
-      throw new RoomError('ROLE_NOT_ALLOWED', '只有操作手（B）可以操作控制台开关');
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有操作手 B 能操作控件');
     }
 
     const control = room.panelControls.find((item) => item.id === controlId);
@@ -454,7 +454,7 @@ export class GameEngine {
       runtime,
       'OP_CORRECT',
       player,
-      `【${crisis.callSign}】正确执行 ${describeStep(stepDone)} 第 ${stepIndex}/${crisis.steps.length} 步`,
+      `${crisis.callSign} 第 ${stepIndex}/${crisis.steps.length} 步 · ${describeStep(stepDone)}`,
     );
     if (stepIndex < crisis.steps.length) {
       this.callbacks.onSfxTrigger(room.roomId, {
@@ -468,7 +468,7 @@ export class GameEngine {
         runtime,
         'CRISIS_RESOLVED',
         player,
-        `排除 ${crisis.callSign} ${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle} 故障`,
+        `${crisis.callSign} ${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle} 已排除`,
       );
       this.callbacks.onSfxTrigger(room.roomId, {
         type: 'click',
@@ -516,7 +516,7 @@ export class GameEngine {
       runtime,
       'OP_WRONG',
       player,
-      `误操作 ${COLOR_LABELS[control.color]}${ICON_LABELS[control.icon]}（${ACTION_LABELS[actionType]}），电力 -${powerCost}，船体 -${WRONG_OP_HEALTH_COST}`,
+      `误操作：${COLOR_LABELS[control.color]}${CONTROL_TYPE_LABELS[control.controlType]} ${ACTION_LABELS[actionType]}，电力 -${powerCost}，船体 -${WRONG_OP_HEALTH_COST}`,
     );
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'error',
@@ -531,7 +531,7 @@ export class GameEngine {
         runtime,
         'BLACKOUT_TRIGGERED',
         player,
-        `电力跌破 ${BLACKOUT_POWER_THRESHOLD}%，触发 C 端停电黑屏 3 秒`,
+        `电力低于 ${BLACKOUT_POWER_THRESHOLD}%，C 的手册黑屏 3 秒`,
       );
       this.callbacks.onSfxTrigger(room.roomId, {
         type: 'blackout',
@@ -555,7 +555,7 @@ export class GameEngine {
     }
     const player = this.requirePlayer(room, clientId);
     if (player.role !== 'radar') {
-      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员（A）可以执行雷达去噪');
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员 A 能去噪');
     }
     if (room.radarNoiseLevel <= 0) {
       return;
@@ -583,24 +583,24 @@ export class GameEngine {
     const room = this.requireRoom(roomId);
     const runtime = this.runtimes.get(room.roomId);
     if (!runtime || room.phase !== 'PLAYING') {
-      throw new RoomError('INVALID_PHASE', '当前阶段无法释放稳压技能');
+      throw new RoomError('INVALID_PHASE', '现在不能使用紧急稳压');
     }
 
     const player = this.requirePlayer(room, clientId);
     if (player.role !== 'radar') {
-      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员（A）可以使用紧急稳压');
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员 A 能稳压');
     }
     if (
       room.radarStabilizeCooldownUntil !== null &&
       runtime.simNow < room.radarStabilizeCooldownUntil
     ) {
-      throw new RoomError('SKILL_COOLDOWN', '紧急稳压仍在冷却中');
+      throw new RoomError('SKILL_COOLDOWN', '紧急稳压冷却中');
     }
     if (room.sharedPower < 20) {
-      throw new RoomError('LOW_POWER', '共享电力不足 20%，无法释放紧急稳压');
+      throw new RoomError('LOW_POWER', '电力不足 20%，无法稳压');
     }
     if (room.activeCrises.length === 0) {
-      throw new RoomError('NO_ACTIVE_CRISIS', '当前没有进行中的故障');
+      throw new RoomError('NO_ACTIVE_CRISIS', '当前没有故障');
     }
 
     room.sharedPower = Math.max(0, Number((room.sharedPower - 20).toFixed(1)));
@@ -615,7 +615,7 @@ export class GameEngine {
       runtime,
       'RADAR_STABILIZE',
       player,
-      '启动紧急稳压，所有故障倒计时 +4 秒（消耗 20% 电力）',
+      '紧急稳压：故障倒计时 +4 秒，电力 -20%',
     );
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'sync_ok',
@@ -635,7 +635,7 @@ export class GameEngine {
 
     const player = this.requirePlayer(room, clientId);
     if (player.role !== 'manual') {
-      throw new RoomError('ROLE_NOT_ALLOWED', '只有手册员（C）可以摇动应急发电机');
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有手册员 C 能手摇发电');
     }
     if (room.manualBlackoutUntil === null || runtime.simNow >= room.manualBlackoutUntil) {
       return;
@@ -647,7 +647,7 @@ export class GameEngine {
 
     if (room.manualBlackoutUntil <= runtime.simNow) {
       room.manualBlackoutUntil = null;
-      this.appendLog(room, runtime, 'MANUAL_CRANK', player, '手摇发电提前恢复手册供电');
+      this.appendLog(room, runtime, 'MANUAL_CRANK', player, '手摇发电，手册恢复供电');
       this.callbacks.onSfxTrigger(room.roomId, {
         type: 'sync_ok',
         message: '⚡ 手册员手摇发电成功，提前恢复照明！',
@@ -669,7 +669,7 @@ export class GameEngine {
 
     const player = this.requirePlayer(room, clientId);
     if (player.role !== 'operator') {
-      throw new RoomError('ROLE_NOT_ALLOWED', '只有操作手（B）可以调节校准阀门');
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有操作手 B 能调压');
     }
 
     const calCrisis = room.activeCrises.find(
@@ -761,7 +761,7 @@ export class GameEngine {
     if (!runtime || room.phase !== 'PLAYING') return;
     const player = this.requirePlayer(room, clientId);
     if (player.role !== 'radar') {
-      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员（A）可以通报故障');
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员 A 能通报');
     }
     const crisis = room.activeCrises.find((item) => item.crisisId === crisisId);
     if (!crisis || crisis.kind !== 'sequence' || crisis.reported) return;
@@ -773,7 +773,7 @@ export class GameEngine {
       runtime,
       'RADAR_REPORT',
       player,
-      `通报故障：${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle}（${crisis.callSign}）`,
+      `${crisis.callSign} 已通报：${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle}`,
     );
     this.callbacks.onSfxTrigger(room.roomId, { type: 'click', message: '📡 故障已通报' });
     room.updatedAt = runtime.simNow;
@@ -787,7 +787,7 @@ export class GameEngine {
     if (!runtime || room.phase !== 'PLAYING') return;
     const player = this.requirePlayer(room, clientId);
     if (player.role !== 'radar') {
-      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员（A）可以广播手册校正');
+      throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员 A 能广播校正');
     }
     const crisis = room.activeCrises.find((item) => item.crisisId === crisisId);
     const rule = room.manualRules.find((item) => item.ruleId === crisis?.ruleId);
@@ -802,7 +802,7 @@ export class GameEngine {
       runtime,
       'RADAR_CORRECTION',
       player,
-      `广播手册校正：${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle} 真实第 1 步是 ${describeStep(crisis.steps[0])}`,
+      `广播校正：${CATEGORY_LABELS[crisis.category]} ${crisis.ruleTitle}，第 1 步是 ${describeStep(crisis.steps[0])}`,
     );
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'alarm',
@@ -822,12 +822,12 @@ export class GameEngine {
   rematch(roomId: string, clientId: string, rotateRoles = true): RoomState {
     const room = this.requireRoom(roomId);
     if (room.phase !== 'RESULT') {
-      throw new RoomError('INVALID_PHASE', '仅在结算阶段可发起重开');
+      throw new RoomError('INVALID_PHASE', '结算后才能再来一局');
     }
 
     const caller = this.requirePlayer(room, clientId);
     if (!caller.isHost) {
-      throw new RoomError('NOT_HOST', '只有房主可以发起再来一局');
+      throw new RoomError('NOT_HOST', '只有房主能开始新一局');
     }
 
     this.stopRoomTimer(room.roomId);
@@ -1019,7 +1019,7 @@ export class GameEngine {
           runtime,
           'CALIBRATION_SOLVED',
           operator,
-          '双人盲调校准完成！',
+          '盲调校准完成',
         );
         this.callbacks.onSfxTrigger(room.roomId, {
           type: 'sync_ok',
@@ -1049,7 +1049,7 @@ export class GameEngine {
             runtime,
             'CRISIS_TIMEOUT',
             undefined,
-            `${c.ruleTitle} 故障超时未修，船体 -${c.damageOnFail}`,
+            `${c.ruleTitle} 超时未修，船体 -${c.damageOnFail}`,
           );
         }
         if (room.activeCrises.length === 0) {
@@ -1183,7 +1183,7 @@ export class GameEngine {
       runtime,
       'OVERCLOCK',
       actor,
-      `达成 ${room.comboCount} 连击超频 Lv.${room.overclockLevel}，船体 +${healthGain}%，电力 +${powerGain}%`,
+      `${room.comboCount} 连击，超频 Lv.${room.overclockLevel}：船体 +${healthGain}%，电力 +${powerGain}%`,
     );
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'sync_ok',
@@ -1288,7 +1288,7 @@ export class GameEngine {
       runtime,
       'CRISIS_SPAWNED',
       undefined,
-      `第 ${room.act} 幕刷出 ${callSign} 故障：${CATEGORY_LABELS[chosenRule.category]} ${chosenRule.title}（${resolvedSteps.length} 步）`,
+      `第 ${room.act} 幕出现 ${callSign}：${CATEGORY_LABELS[chosenRule.category]} ${chosenRule.title}（${resolvedSteps.length} 步）`,
     );
   }
 
@@ -1327,7 +1327,7 @@ export class GameEngine {
       runtime,
       'CRISIS_SPAWNED',
       undefined,
-      `触发 ${callSign} 双人盲调校准（目标区间 ${calibration.targetMin}..${calibration.targetMax}）`,
+      `${callSign} 盲调校准开始（目标区间 ${calibration.targetMin}–${calibration.targetMax}）`,
     );
     this.callbacks.onSfxTrigger(room.roomId, {
       type: 'alarm',
@@ -1344,13 +1344,13 @@ export class GameEngine {
         const version = room.panelLayoutVersion;
         room.activeDisrupt = {
           type: 'SHUFFLE_PANEL',
-          label: `面板洗牌 · 布局 V${version}`,
-          description: `布局 V${version} 已生效并持续到本局结束；涉及第一排颜色的条件题，请重新问 B！`,
+          label: `操作台洗牌 · V${version}`,
+          description: `操作台已重排（V${version}），持续到本局结束。涉及按键区颜色的条件，请重新问 B。`,
           startedAt: runtime.simNow,
           expiresAt: null,
         };
-        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, `AI 捣乱触发：操作面板洗牌（布局 V${version}）`);
-        this.announceTo(room, `🔀 警告：操作面板位置已打乱，布局 V${version}！请重新确认第一排颜色！`);
+        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, `AI 打乱操作台（布局 V${version}）`);
+        this.announceTo(room, `🔀 警告：操作面板配色已打乱，布局 V${version}！请重新确认按键区颜色！`);
         return;
       }
       case 'DOUBLE_POWER_COST': {
@@ -1358,26 +1358,27 @@ export class GameEngine {
         room.activeDisrupt = {
           type: 'DOUBLE_POWER_COST',
           label: '耗电翻倍',
-          description: 'AI 捣乱！按错控件耗电翻倍，请谨慎操作！',
+          description: '按错控件耗电翻倍。',
           startedAt: runtime.simNow,
           expiresAt: runtime.simNow + durationMs,
         };
-        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：耗电翻倍');
+        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 使误操作耗电翻倍');
         this.announceTo(room, '⚡ 警告：接下来一段时间误操作耗电翻倍！');
         return;
       }
       case 'RADAR_GLITCH': {
-        // 100 needs four presses to clear; 50 needs two.
-        const strength = Math.random() < 0.5 ? 50 : 100;
+        // 75 needs three presses to clear; 100 needs four. Noise now blocks
+        // reporting and correction, so A has to choose what to clear first.
+        const strength = Math.random() < 0.35 ? 75 : 100;
         room.radarNoiseLevel = Math.max(room.radarNoiseLevel, strength);
         room.activeDisrupt = {
           type: 'RADAR_GLITCH',
           label: '雷达雪花',
-          description: 'AI 干扰雷达频段！雷达员需连点去噪按钮恢复视野！',
+          description: '雷达员需去噪 3–4 次恢复视野，期间无法通报或校正。',
           startedAt: runtime.simNow,
           expiresAt: null,
         };
-        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 捣乱触发：雷达雪花干扰');
+        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, 'AI 干扰雷达（雪花）');
         this.announceTo(room, '📡 警告：雷达信号被雪花干扰遮蔽，快连点去噪！', 'radar');
         return;
       }
@@ -1410,7 +1411,7 @@ export class GameEngine {
     room.activeDisrupt = {
       type: 'FAKE_MANUAL_RULE',
       label: '假手册篡改',
-      description: `绝密：AI 已暗中篡改【${CATEGORY_LABELS[targetRule.category]} · ${targetRule.title}】手册！`,
+      description: `AI 已篡改【${CATEGORY_LABELS[targetRule.category]} · ${targetRule.title}】手册，只有雷达知情。`,
       startedAt: runtime.simNow,
       expiresAt: null,
       targetRuleNumber: targetRule.ruleNumber,
@@ -1429,7 +1430,7 @@ export class GameEngine {
       runtime,
       'DISRUPT_TRIGGERED',
       undefined,
-      `AI 暗中篡改了 ${targetRule.title} 手册，仅雷达端收到绝密警告`,
+      `AI 篡改 ${targetRule.title} 手册，只有雷达知情`,
     );
     // Only the radar is told, so the manual reader is genuinely fooled.
     this.announceTo(room, '🕵️ 雷达绝密密报：AI 已暗中篡改手册，记下真实步骤，等故障出现时广播校正！', 'radar');
@@ -1454,12 +1455,12 @@ export class GameEngine {
     const rating = computeRatingForRoom(room, victory);
     const reasonText =
       reason === 'WARP_SUCCESS'
-        ? '曲速点火成功，拼夕夕号顺利完成曲速跃迁！'
+        ? '拼夕夕号完成曲速跃迁'
         : reason === 'SHIP_EXPLODED'
-          ? '船体耐久归零，拼夕夕号在宇宙中解体爆炸！'
+          ? '船体归零，拼夕夕号解体'
           : reason === 'IGNITION_FAILED'
-            ? '曲速点火失败，引擎熄火，飞船漂流解体！'
-            : '曲速核心过载超时，飞船没能进入跃迁！';
+            ? '点火失败，引擎熄火'
+            : '点火超时，没能进入跃迁';
 
     room.result = {
       victory,
@@ -1519,7 +1520,7 @@ export class GameEngine {
   private requirePlayer(room: RoomState, clientId: string): Player {
     const player = room.players.find((item) => item.clientId === clientId);
     if (!player) {
-      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+      throw new RoomError('PLAYER_NOT_FOUND', '你不在这个房间');
     }
     return player;
   }

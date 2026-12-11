@@ -28,6 +28,7 @@ export function Lobby({
 }: Props) {
   const self = view.players.find((p) => p.clientId === clientId) ?? null;
   const full = view.players.length >= 3;
+  const missing = Math.max(0, 3 - view.players.length);
   const allReady = view.players.every((p) => p.isReady);
   const [showRules, setShowRules] = useState(false);
   const [showQR, setShowQR] = useState(false);
@@ -47,14 +48,14 @@ export function Lobby({
         </div>
         <div className="row" style={{ marginTop: 8, gap: 8 }}>
           <button type="button" className="btn sm ghost grow" onClick={() => setShowRules(true)}>
-            📖 游戏规则
+            📖 玩法
           </button>
         </div>
       </div>
 
       <Modal open={showRules} onClose={() => setShowRules(false)}>
         <div className="row between">
-          <span className="strong">怎么玩</span>
+          <span className="strong">玩法</span>
           <button type="button" className="btn sm ghost" onClick={() => setShowRules(false)}>
             关闭
           </button>
@@ -67,7 +68,7 @@ export function Lobby({
       {/* 二维码：给还没进来的人扫。默认收起，别把「准备就绪」挤到屏幕外 */}
       <div className="plate">
         <button type="button" className="btn sm ghost block" onClick={() => setShowQR((v) => !v)}>
-          {showQR ? '收起二维码' : '👥 还差人？点这里让队友扫码'}
+          {showQR ? '收起二维码' : '👥 邀请队友扫码'}
         </button>
         {showQR && (
           <>
@@ -75,13 +76,12 @@ export function Lobby({
               <RoomQR roomId={view.roomId} />
             </div>
             <div className="tiny muted" style={{ marginTop: 8, lineHeight: 1.7 }}>
-              ① 队友手机连同一个 Wi‑Fi，扫上面这个码直接进房
-              <br />② 扫不了就把房间号{' '}
+              ① 队友连同一 Wi‑Fi，扫码直接进房
+              <br />② 扫不了就告诉他们房间号{' '}
               <b className="mono" style={{ color: 'var(--yellow)' }}>
                 {view.roomId}
-              </b>{' '}
-              告诉对方
-              <br />③ 人不够 3 个，房主可以加 AI 补位
+              </b>
+              <br />③ 不满 3 人，房主可加 AI 补位
             </div>
           </>
         )}
@@ -90,9 +90,9 @@ export function Lobby({
       {/* 角色切换 */}
       <div className="plate">
         <div className="row between" style={{ marginBottom: 6 }}>
-          <span className="strong small">本局角色</span>
+          <span className="strong small">角色</span>
           <button type="button" className="btn sm ghost" onClick={() => onSelectRole('random')}>
-            🎲 随机换一个
+            🎲 随机
           </button>
         </div>
         <div className="col" style={{ gap: 6 }}>
@@ -133,7 +133,7 @@ export function Lobby({
       {/* 船员列表 */}
       <div className="plate">
         <div className="strong small" style={{ marginBottom: 6 }}>
-          船员列表（{view.players.length} / 3）
+          船员（{view.players.length}/3）
         </div>
         <div className="col" style={{ gap: 5 }}>
           {view.players.map((p) => (
@@ -165,12 +165,12 @@ export function Lobby({
             className={`btn ${self?.isReady ? 'ghost' : 'green'} grow`}
             onClick={onToggleReady}
           >
-            {self?.isReady ? '取消准备' : '✅ 准备就绪'}
+            {self?.isReady ? '取消准备' : '✅ 准备'}
           </button>
           {isHost && (
             <>
               <button type="button" className="btn sm ghost" disabled={full} onClick={onAddBot}>
-                🤖 + AI 补位
+                🤖 加 AI
               </button>
               <button
                 type="button"
@@ -182,7 +182,7 @@ export function Lobby({
               </button>
               <button type="button" className="btn block" disabled={!full || !allReady} onClick={onStart}>
                 🚀 点火起飞（{GAME_DURATION_SEC} 秒）
-                {!full ? '· 还差人' : !allReady ? '· 有人没准备' : ''}
+                {!full ? `· 还差 ${missing} 人` : !allReady ? '· 还有人没准备' : ''}
               </button>
             </>
           )}

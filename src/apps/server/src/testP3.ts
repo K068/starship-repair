@@ -179,7 +179,7 @@ async function testShipExploded(): Promise<void> {
     engine.handleOperateControl(room.roomId, 'b', other.id, expected.actionType);
     assert.equal(room.phase, 'RESULT');
     assert.equal(room.result?.victory, false);
-    assert.equal(room.result?.reason, '船体耐久归零，拼夕夕号在宇宙中解体爆炸！');
+    assert.equal(room.result?.reason, '船体归零，拼夕夕号解体');
   } finally {
     engine.stopAll();
   }

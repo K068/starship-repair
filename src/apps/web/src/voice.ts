@@ -108,11 +108,11 @@ export function getVoiceStatus(): VoiceStatus {
 function friendlyError(err: any): string {
   const code = err?.code ?? err?.errCode;
   const msg = String(err?.message || err || '');
-  if (code === 0x1001 || /not.*support/i.test(msg)) return '当前浏览器不支持语音';
+  if (code === 0x1001 || /not.*support/i.test(msg)) return '此浏览器不支持语音';
   if (/permission|denied|notallowed/i.test(msg)) return '未获得麦克风权限';
   if (/device.*not.*found|notfound/i.test(msg)) return '未找到麦克风';
-  if (/usersig|sig.*invalid|expired/i.test(msg)) return '语音凭证无效，请重进房间';
-  if (/network|timeout|connect/i.test(msg)) return '语音网络连接失败';
+  if (/usersig|sig.*invalid|expired/i.test(msg)) return '语音凭证失效，请重进房间';
+  if (/network|timeout|connect/i.test(msg)) return '语音连接失败';
   return '语音启动失败';
 }
 
@@ -227,7 +227,7 @@ function bindEvents(trtc: any): void {
 
   kickedHandler = () => {
     void leaveVoice();
-    patch({ state: 'error', reason: '语音连接被断开' });
+    patch({ state: 'error', reason: '语音已断开' });
   };
 
   // 事件名从 SDK 的 EVENT 表取；压缩后若取不到就用官方固定字面量兜底。
@@ -315,7 +315,7 @@ export async function joinVoice(creds: VoiceCredentials): Promise<boolean> {
         const supported = await TRTC.isSupported();
         if (stale()) return false;
         if (!supported) {
-          patch({ state: 'unsupported', reason: '当前浏览器不支持语音' });
+          patch({ state: 'unsupported', reason: '此浏览器不支持语音' });
           currentCreds = null;
           return false;
         }

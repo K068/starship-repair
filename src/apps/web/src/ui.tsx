@@ -10,10 +10,12 @@ interface ShellProps {
   crit?: boolean;
   win?: boolean;
   shake?: '' | 'shake' | 'shake2';
+  /** 固定在机身里、不随内容滚动的东西（语音按钮等）。 */
+  overlay?: ReactNode;
   children: ReactNode;
 }
 
-export function Shell({ role, crit, win, shake, children }: ShellProps) {
+export function Shell({ role, crit, win, shake, overlay, children }: ShellProps) {
   const cls = ['frame', crit ? 'crit' : '', win ? 'win' : '', shake].filter(Boolean).join(' ');
   return (
     <div className={cls} data-role={role}>
@@ -22,21 +24,9 @@ export function Shell({ role, crit, win, shake, children }: ShellProps) {
       <i className="screw bl" />
       <i className="screw br" />
       <div className="hz top" />
-      {children}
+      {overlay}
+      <div className="frame-scroll">{children}</div>
       <div className="hz bottom" />
-    </div>
-  );
-}
-
-/* ───────── 角色标题行（外壳内第二行，对应 demo 的 .role） ───────── */
-
-export function RoleLine({ role, note }: { role: PlayerRole; note?: string }) {
-  const m = ROLE_META[role];
-  return (
-    <div className="roleline">
-      <b>{m.code}</b>
-      {m.title.replace(/^[ABC] · /, '')}
-      {note && <i>{note}</i>}
     </div>
   );
 }
@@ -145,21 +135,10 @@ export function EmergencyPanel({
         ? '曲速点火 · 输入密码'
         : '曲速点火 · 全员按住'
       : event.kind === 'HOLD'
-        ? '应急泄压指令'
+        ? '应急泄压'
         : event.kind === 'TAPS'
-          ? '应急抢修指令'
-          : '应急解码指令';
-
-  let hint = '';
-  if (event.kind === 'IGNITION' && event.stage === 'hold') {
-    hint = '三个人同时按住点火阀，松手会中断';
-  } else if (event.kind === 'HOLD') {
-    hint = `${roleName(event.targetRole)} 要按住应急阀 ${(event.requiredHoldMs / 1000).toFixed(0)} 秒`;
-  } else if (event.kind === 'TAPS') {
-    hint = `${roleName(event.targetRole)} 要连点 ${event.requiredTaps} 下`;
-  } else {
-    hint = `${roleName(event.holderRole)} 读口令，${roleName(event.entererRole)} 按颜色输入`;
-  }
+          ? '应急抢修'
+          : '应急解码';
 
   return (
     <div className={`emgpanel${urgent ? ' urgent' : ''}${holding ? ' held' : ''}`}>
@@ -167,7 +146,6 @@ export function EmergencyPanel({
         <span className="strong small">🚨 {title}</span>
         <span className={`tag${urgent ? ' red' : ''}`}>{left.toFixed(1)}s</span>
       </div>
-      <div className="tiny muted" style={{ margin: '3px 0 7px' }}>{hint}</div>
 
       {/* HOLD / 点火按住 */}
       {asHold ? (
@@ -191,11 +169,9 @@ export function EmergencyPanel({
               onTap();
             }}
           >
-            连点抢修 · {event.tapsDone}/{event.requiredTaps}
+            连点抢修 {event.tapsDone}/{event.requiredTaps}
           </button>
-        ) : (
-          <div className="tiny muted center">等 {roleName(event.targetRole)} 连点</div>
-        )
+        ) : null
       ) : null}
 
       {/* CODE / 点火输码 */}
@@ -214,7 +190,7 @@ export function EmergencyPanel({
                 </div>
               ) : (
                 <button type="button" className="btn block" onClick={onAnnounce}>
-                  📣 大声传达口令
+                  📣 传达口令
                 </button>
               )}
             </>
@@ -282,9 +258,6 @@ export function EmergencyPanel({
           value={event.progress * 100}
           tone={urgent ? 'red' : 'yellow'}
         />
-      </div>
-      <div className="tiny muted center" style={{ marginTop: 3 }}>
-        失手：船体 -{event.damageOnFail}
       </div>
     </div>
   );
@@ -357,21 +330,6 @@ export function Bar({ value, tone = 'yellow' }: { value: number; tone?: 'red' | 
 
 export function Lamp({ tone, on }: { tone: 'r' | 'y' | 'g'; on?: boolean }) {
   return <i className={`lamp ${tone}${on ? ' on' : ''}`} />;
-}
-
-/* ───────── 弹幕 ───────── */
-
-export function Feed({ items }: { items: { id: number; at: string; message: string }[] }) {
-  if (items.length === 0) return null;
-  return (
-    <div className="feed">
-      {items.slice(0, 2).map((item) => (
-        <div key={item.id}>
-          <span className="muted">[{item.at}]</span> {item.message}
-        </div>
-      ))}
-    </div>
-  );
 }
 
 /* ───────── 弹层 ───────── */

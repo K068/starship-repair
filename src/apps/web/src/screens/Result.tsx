@@ -33,20 +33,20 @@ function highlights(view: ClientRoomView, role: PlayerRole): string[] {
       add(stats.radarCorrections, '校正手册');
       add(stats.radarDenoise, '去噪');
       add(stats.radarStabilize, '稳压');
-      add(stats.crisisTimeouts, '漏报超时');
+      add(stats.crisisTimeouts, '故障超时');
       break;
     case 'manual':
-      add(stats.manualLookups, '查阅手册');
+      add(stats.manualLookups, '查手册');
       add(stats.manualCranks, '手摇发电');
-      add(stats.crisisTimeouts, '超时');
+      add(stats.crisisTimeouts, '故障超时');
       break;
     case 'operator':
       add(stats.correctOps, '正确操作');
       add(stats.wrongOps, '误操作');
-      add(stats.blackoutsCaused, '引发断电');
+      add(stats.blackoutsCaused, '引发黑屏');
       break;
   }
-  add(stats.emergenciesDone, '应急指令');
+  add(stats.emergenciesDone, '应急完成');
   add(stats.emergenciesFailed, '应急失手');
   add(stats.crewEmergenciesDone, '点火参与');
   return items;
@@ -70,7 +70,7 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
               {result.victory ? result.reason : RATING_TEXT[result.rating]}
             </div>
             <div className="row wrap tiny mono" style={{ marginTop: 6, gap: 5 }}>
-              <span className="tag">耗时 {result.elapsedSec}s</span>
+              <span className="tag">耗时 {result.elapsedSec} 秒</span>
               <span className="tag">船体 {result.finalHealth}%</span>
               <span className="tag">本局 {view.players.length} 人</span>
             </div>
@@ -116,12 +116,12 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
       <div className="plate">
         <div className="row between" style={{ marginBottom: 8 }}>
           <span className="strong small">🤖 AI 船长战报</span>
-          {result.report && <span className="tag">{result.report.generatedBy === 'llm' ? 'AI 生成' : '备用文案'}</span>}
+          {result.report && <span className="tag">{result.report.generatedBy === 'llm' ? 'AI 生成' : '备用评语'}</span>}
         </div>
 
         {result.reportStatus === 'pending' || !result.report ? (
           <div className="screen center muted small" style={{ padding: '20px 10px' }}>
-            AI 船长正在翻监控录像（超时会自动换成备用评语）…
+            AI 船长正在翻监控录像，超时自动改用备用评语…
           </div>
         ) : (
           <div className="col">
@@ -173,7 +173,7 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
         <div className="row wrap" style={{ gap: 8 }}>
           {isHost && (
             <button type="button" className="btn grow" onClick={onRematch}>
-              🔄 再来一局（轮岗）
+              🔄 换角色再来一局
             </button>
           )}
           <button type="button" className="btn ghost" onClick={onLeave}>

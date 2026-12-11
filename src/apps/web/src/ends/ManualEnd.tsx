@@ -5,14 +5,15 @@ import {
   type ControlColor,
   type ManualCategory,
 } from '@starship/shared';
-import { EmergencyPanel, RoleLine } from '../ui.tsx';
+import { EmergencyPanel } from '../ui.tsx';
 import {
   ACTION_HINT,
+  COLOR_HEX,
   COLOR_LABEL,
+  CONTROL_TYPE_LABEL,
   CUE_COLOR_LABEL,
   CUE_ICON_LABEL,
   cueIconSvg,
-  iconSvg,
   remainSec,
 } from '../meta.ts';
 import { playLocal } from '../audio.ts';
@@ -27,10 +28,10 @@ interface Props {
   onEmergencyAnnounce: () => void;
 }
 
-const CATEGORY_META: Record<ManualCategory, { label: string; mark: string }> = {
-  engine: { label: '引擎舱', mark: '⚙️' },
-  life_support: { label: '维生舱', mark: '🫧' },
-  circuit: { label: '电路舱', mark: '⚡' },
+const CATEGORY_META: Record<ManualCategory, { label: string }> = {
+  engine: { label: '引擎舱' },
+  life_support: { label: '维生舱' },
+  circuit: { label: '电路舱' },
 };
 
 const CATEGORIES: ManualCategory[] = ['engine', 'life_support', 'circuit'];
@@ -64,8 +65,6 @@ export function ManualEnd({
 
   return (
     <>
-      <RoleLine role="manual" note="A 的线索，只有你能翻译成 B 的控件" />
-
       <EmergencyPanel
         view={view}
         onHoldStart={onEmergencyHoldStart}
@@ -89,7 +88,7 @@ export function ManualEnd({
               }
             }}
           >
-            {CATEGORY_META[category].mark} {CATEGORY_META[category].label}
+            {CATEGORY_META[category].label}
           </button>
         ))}
       </div>
@@ -101,7 +100,6 @@ export function ManualEnd({
               <RuleLine key={rule.ruleId} rule={rule} />
             ))}
           </div>
-          <div className="note">✎ A 报线索，你报控件，B 动手</div>
           <div className="pg">
             {CATEGORY_META[page].label} · {rules.length} 条
           </div>
@@ -113,16 +111,12 @@ export function ManualEnd({
             <div className="bolt">⚡</div>
             <div className="t1">断 电</div>
             <div className="t2">
-              共享电力过低，手册黑屏
+              电力过低，手册黑屏
               <br />
-              还要等 <b>{blackoutLeft}</b> 秒，或狂点下面的手摇发电
+              还需 <b>{blackoutLeft}</b> 秒，或狂点下方手摇发电
             </div>
           </div>
         )}
-      </div>
-
-      <div className="tiny muted center">
-        手册是唯一密码本；现场出了什么故障，只有 A 知道
       </div>
 
       {/* Cranking restores the handbook early; only exists while the book is dark */}
@@ -140,10 +134,11 @@ function RuleLine({ rule }: { rule: ClientManualRule }) {
   return (
     <div className="manual-rule">
       <div className="mhead">
-        <span
-          className="mico"
+        <i
+          className="mcue"
+          aria-hidden="true"
           dangerouslySetInnerHTML={{
-            __html: cueIconSvg(rule.visualCue.icon, rule.visualCue.waveColor, 30),
+            __html: cueIconSvg(rule.visualCue.icon, rule.visualCue.waveColor, 20),
           }}
         />
         <span className="mwave">
@@ -153,20 +148,18 @@ function RuleLine({ rule }: { rule: ClientManualRule }) {
       </div>
 
       {rule.condition ? (
-        <div className="tiny mcond">
-          若「{rule.condition.description}」走下面第一组，否则走第二组
-        </div>
+        <div className="tiny mcond">若「{rule.condition.description}」</div>
       ) : null}
 
       <div className="tiny muted" style={{ marginTop: 4 }}>
-        {rule.condition ? '条件成立时：' : '操作步骤：'}
+        {rule.condition ? '成立时：' : '步骤：'}
       </div>
       <StepList steps={rule.steps} />
 
       {rule.condition ? (
         <>
           <div className="tiny muted" style={{ marginTop: 4 }}>
-            条件不成立时：
+            不成立时：
           </div>
           <StepList steps={rule.condition.altSteps} />
         </>
@@ -180,11 +173,15 @@ function StepList({ steps }: { steps: ClientManualRule['steps'] }) {
     <ol className="msteps">
       {steps.map((step, index) => (
         <li key={index}>
-          <span
-            className="msym"
-            dangerouslySetInnerHTML={{ __html: iconSvg(step.icon, step.color, 22) }}
+          <i
+            className="mchip"
+            style={{ background: COLOR_HEX[step.color] }}
+            aria-hidden="true"
           />
-          <span className="tiny muted">{COLOR_LABEL[step.color]}</span>
+          <span>
+            {COLOR_LABEL[step.color]}
+            {CONTROL_TYPE_LABEL[step.controlType]}
+          </span>
           <span>[{ACTION_HINT[step.actionType]}]</span>
         </li>
       ))}

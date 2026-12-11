@@ -27,7 +27,7 @@ const LABEL: Record<VoiceState, string> = {
   ready: '开麦',
   speaking: '关麦',
   unsupported: '不支持',
-  error: '语音异常',
+  error: '语音不可用',
 };
 
 function MicIcon({ on }: { on: boolean }) {

@@ -263,7 +263,7 @@ function requireSocketBinding(
     binding.roomId !== normalizedRoomId ||
     binding.clientId !== clientId
   ) {
-    throw new RoomError('UNAUTHORIZED', '客户端身份或房间与当前连接不匹配');
+    throw new RoomError('UNAUTHORIZED', '身份校验失败，请重新进房');
   }
 }
 

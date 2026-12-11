@@ -69,13 +69,13 @@ export class RoomManager {
         return id;
       }
     }
-    throw new RoomError('ROOM_ID_EXHAUSTED', '无法生成可用房间号，请重试');
+    throw new RoomError('ROOM_ID_EXHAUSTED', '生成房间号失败，请重试');
   }
 
   private normalizeName(playerName: string): string {
     const trimmed = playerName.trim();
     if (!trimmed) {
-      throw new RoomError('INVALID_PAYLOAD', '玩家昵称不能为空');
+      throw new RoomError('INVALID_PAYLOAD', '昵称不能为空');
     }
     return trimmed.slice(0, 20);
   }
@@ -100,7 +100,7 @@ export class RoomManager {
     const usedRoles = new Set(room.players.map((player) => player.role));
     const available = ALL_ROLES.filter((role) => !usedRoles.has(role));
     if (available.length === 0) {
-      throw new RoomError('ROOM_FULL', '房间人数已满');
+      throw new RoomError('ROOM_FULL', '房间已满');
     }
     if (preferredRole && this.isValidRole(preferredRole) && available.includes(preferredRole)) {
       return preferredRole;
@@ -203,10 +203,10 @@ export class RoomManager {
     }
 
     if (room.phase !== 'LOBBY') {
-      throw new RoomError('GAME_ALREADY_STARTED', '对局已开始，无法新加入房间');
+      throw new RoomError('GAME_ALREADY_STARTED', '对局已开始，不能再加入');
     }
     if (room.players.length >= MAX_PLAYERS) {
-      throw new RoomError('ROOM_FULL', '房间人数已满（3/3）');
+      throw new RoomError('ROOM_FULL', '房间已满（3/3）');
     }
 
     const normalizedName = this.normalizeName(playerName);
@@ -237,12 +237,12 @@ export class RoomManager {
       throw new RoomError('ROOM_NOT_FOUND', `房间 ${normalizedRoomId} 不存在`);
     }
     if (room.phase !== 'LOBBY') {
-      throw new RoomError('INVALID_PHASE', '仅在大厅阶段可切换准备状态');
+      throw new RoomError('INVALID_PHASE', '只有在大厅才能准备');
     }
 
     const player = room.players.find((item) => item.clientId === clientId);
     if (!player) {
-      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+      throw new RoomError('PLAYER_NOT_FOUND', '你不在这个房间');
     }
 
     player.isReady = !player.isReady;
@@ -257,12 +257,12 @@ export class RoomManager {
       throw new RoomError('ROOM_NOT_FOUND', `房间 ${normalizedRoomId} 不存在`);
     }
     if (room.phase !== 'LOBBY') {
-      throw new RoomError('INVALID_PHASE', '仅在大厅阶段可切换角色');
+      throw new RoomError('INVALID_PHASE', '只有在大厅才能换角色');
     }
 
     const player = room.players.find((item) => item.clientId === clientId);
     if (!player) {
-      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+      throw new RoomError('PLAYER_NOT_FOUND', '你不在这个房间');
     }
 
     let resolvedRole: PlayerRole;
@@ -303,7 +303,7 @@ export class RoomManager {
     } else {
       throw new RoomError(
         'ROLE_TAKEN',
-        `该角色已被 ${occupant.name} 占用，请让对方先切换或选择其他角色`,
+        `${occupant.name} 正在用这个角色，请换一个`,
       );
     }
 
@@ -318,18 +318,18 @@ export class RoomManager {
       throw new RoomError('ROOM_NOT_FOUND', `房间 ${normalizedRoomId} 不存在`);
     }
     if (room.phase !== 'LOBBY') {
-      throw new RoomError('INVALID_PHASE', '仅在大厅阶段可添加 AI 机器人');
+      throw new RoomError('INVALID_PHASE', '只有在大厅才能加 AI');
     }
 
     const requester = room.players.find((item) => item.clientId === requesterClientId);
     if (!requester) {
-      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+      throw new RoomError('PLAYER_NOT_FOUND', '你不在这个房间');
     }
     if (!requester.isHost) {
-      throw new RoomError('NOT_HOST', '只有房主可以添加 AI 机器人');
+      throw new RoomError('NOT_HOST', '只有房主能加 AI');
     }
     if (room.players.length >= MAX_PLAYERS) {
-      throw new RoomError('ROOM_FULL', '房间人数已满（3/3）');
+      throw new RoomError('ROOM_FULL', '房间已满（3/3）');
     }
 
     const role = this.pickAvailableRole(room);
@@ -359,15 +359,15 @@ export class RoomManager {
       throw new RoomError('ROOM_NOT_FOUND', `房间 ${normalizedRoomId} 不存在`);
     }
     if (room.phase !== 'LOBBY') {
-      throw new RoomError('INVALID_PHASE', '仅在大厅阶段可移除 AI 机器人');
+      throw new RoomError('INVALID_PHASE', '只有在大厅才能移除 AI');
     }
 
     const requester = room.players.find((item) => item.clientId === requesterClientId);
     if (!requester) {
-      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+      throw new RoomError('PLAYER_NOT_FOUND', '你不在这个房间');
     }
     if (!requester.isHost) {
-      throw new RoomError('NOT_HOST', '只有房主可以移除 AI 机器人');
+      throw new RoomError('NOT_HOST', '只有房主能移除 AI');
     }
 
     let botIndex = -1;
@@ -378,7 +378,7 @@ export class RoomManager {
       }
     }
     if (botIndex === -1) {
-      throw new RoomError('NO_BOT_IN_ROOM', '当前房间没有可移除的 AI 机器人');
+      throw new RoomError('NO_BOT_IN_ROOM', '房间里没有 AI');
     }
 
     const [removedBot] = room.players.splice(botIndex, 1);
@@ -404,12 +404,12 @@ export class RoomManager {
       throw new RoomError('ROOM_NOT_FOUND', `房间 ${normalizedRoomId} 不存在`);
     }
     if (room.phase === 'PLAYING' || room.phase === 'BRIEFING') {
-      throw new RoomError('INVALID_PHASE', '对局进行中无法主动离房，请等待结算');
+      throw new RoomError('INVALID_PHASE', '对局中不能退出，请等结算');
     }
 
     const index = room.players.findIndex((item) => item.clientId === clientId);
     if (index === -1) {
-      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+      throw new RoomError('PLAYER_NOT_FOUND', '你不在这个房间');
     }
 
     const [player] = room.players.splice(index, 1);
@@ -447,10 +447,10 @@ export class RoomManager {
       throw new RoomError('ROOM_NOT_FOUND', `房间 ${roomId.trim().toUpperCase()} 不存在`);
     }
     if (resolvedRoom.phase !== 'BRIEFING') {
-      throw new RoomError('INVALID_PHASE', '当前不在赛前简报阶段');
+      throw new RoomError('INVALID_PHASE', '现在不在赛前简报');
     }
     if (!resolvedRoom.players.some((item) => item.clientId === clientId)) {
-      throw new RoomError('PLAYER_NOT_FOUND', '玩家不在该房间内');
+      throw new RoomError('PLAYER_NOT_FOUND', '你不在这个房间');
     }
     if (!resolvedRoom.briefingDismissedBy.includes(clientId)) {
       resolvedRoom.briefingDismissedBy.push(clientId);
@@ -596,7 +596,7 @@ export class RoomManager {
             ? {
                 ...room.activeDisrupt,
                 label: '手册波动',
-                description: '雷达发现手册数据波动，请以随后口述的校正指令为准。',
+                description: '手册数据有异常，以 A 的口述校正为准。',
                 targetRuleNumber: undefined,
               }
             : null
@@ -638,9 +638,9 @@ export class RoomManager {
               return {
                 ...log,
                 detail: isFakeManualLog
-                  ? '雷达检测到手册数据波动，请以校正指令为准'
+                  ? '手册数据有异常，等 A 校正'
                   : log.type === 'DISRUPT_TRIGGERED'
-                    ? 'AI 捣乱事件已触发'
+                    ? 'AI 干扰已生效'
                   : log.type === 'EMERGENCY_HOLD'
                     ? '按住应急按钮'
                       : log.detail.replace(/【[^】]+】/g, '【已隐藏】'),

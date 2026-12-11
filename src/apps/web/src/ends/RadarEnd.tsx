@@ -1,6 +1,11 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { ClientActiveCrisis, ClientRoomView, ControlColor } from '@starship/shared';
-import { EmergencyPanel, RoleLine } from '../ui.tsx';
+import { EmergencyPanel } from '../ui.tsx';
 import { CUE_COLOR_LABEL, CUE_ICON_LABEL, cueIconSvg, remainSec } from '../meta.ts';
+
+/** A report is a radio lock, not a single click; correction takes a little longer. */
+const REPORT_HOLD_MS = 1000;
+const CORRECTION_HOLD_MS = 1250;
 
 interface Props {
   view: ClientRoomView;
@@ -39,7 +44,6 @@ export function RadarEnd({
   const crisis = pickPriority(view.activeCrises);
   const left = crisis ? remainSec(crisis.deadlineAt, view.serverNow) : 0;
   const noisy = view.radarNoiseLevel > 0;
-  const calibrating = crisis?.kind === 'calibration';
   const others = view.activeCrises.filter((item) => item.crisisId !== crisis?.crisisId);
   const pendingReports = view.activeCrises.filter(
     (item) => item.kind === 'sequence' && !item.reported,
@@ -47,8 +51,6 @@ export function RadarEnd({
 
   return (
     <>
-      <RoleLine role="radar" note="你通报之后，队友才知道发生了什么" />
-
       <EmergencyPanel
         view={view}
         onHoldStart={onEmergencyHoldStart}
@@ -62,14 +64,11 @@ export function RadarEnd({
       <div className={`sign${noisy ? ' noisy' : ''}`}>
         <div className="cap">
           故障警报
-          {pendingReports > 0 ? ` · ${pendingReports} 条未通报` : ''}
+          {pendingReports > 0 ? ` · ${pendingReports} 条待通报` : ''}
         </div>
         {crisis ? (
           <>
-            <div className="title">
-              {crisis.callSign}
-              {crisis.isPriority ? ' · 先报这条' : ''}
-            </div>
+            <div className="title">{crisis.callSign}</div>
             {crisis.branch ? (
               <div className="tiny" style={{ opacity: 0.85 }}>
                 {crisis.branch.label}
@@ -102,6 +101,7 @@ export function RadarEnd({
             <CrisisActions
               crisis={crisis}
               inGame={inGame}
+              noisy={noisy}
               onReport={onReport}
               onCorrect={onCorrect}
             />
@@ -114,7 +114,7 @@ export function RadarEnd({
       {/* A second fault can run at the same time in acts 3 and 4. */}
       {others.length > 0 ? (
         <div className="plate">
-          <div className="strong small">同时还有</div>
+          <div className="strong small">另有故障</div>
           {others.map((item) => (
             <div key={item.crisisId} className="radar-extra">
               <div className="row between">
@@ -141,6 +141,7 @@ export function RadarEnd({
               <CrisisActions
                 crisis={item}
                 inGame={inGame}
+                noisy={noisy}
                 onReport={onReport}
                 onCorrect={onCorrect}
               />
@@ -148,14 +149,6 @@ export function RadarEnd({
           ))}
         </div>
       ) : null}
-
-      <div className="tiny muted center">
-        {noisy
-          ? '雷达被雪花干扰，先点「去噪」才能看清警报'
-          : calibrating
-            ? '指挥 B 左右调压，把压力表稳定在目标区间'
-            : '先点「通报」把线索的颜色和形状告诉队友，C 会翻译成 B 的控件'}
-      </div>
 
       {/* Radar skills */}
       <div className="row" style={{ gap: 8 }}>
@@ -192,49 +185,151 @@ export function RadarEnd({
 function CrisisActions({
   crisis,
   inGame,
+  noisy,
   onReport,
   onCorrect,
 }: {
   crisis: ClientActiveCrisis;
   inGame: boolean;
+  noisy: boolean;
   onReport: (crisisId: string) => void;
   onCorrect: (crisisId: string) => void;
 }) {
   if (crisis.kind !== 'sequence') return null;
   const tampered = crisis.tampered === true;
+  const blocked = !inGame || noisy;
   return (
     <div className="col" style={{ gap: 5, marginTop: 7 }}>
       <div className="row wrap" style={{ gap: 5 }}>
         {crisis.reported ? (
           <span className="tag green">📡 已通报</span>
         ) : (
-          <button
-            type="button"
+          <HoldButton
             className="btn sm red grow"
-            disabled={!inGame}
-            onClick={() => onReport(crisis.crisisId)}
-          >
-            📡 通报队友
-          </button>
+            label={noisy ? '📡 先去噪' : '📡 按住通报'}
+            title={noisy ? '雪花遮挡，先去噪' : `按住 ${REPORT_HOLD_MS / 1000} 秒通报`}
+            holdMs={REPORT_HOLD_MS}
+            disabled={blocked}
+            onComplete={() => onReport(crisis.crisisId)}
+          />
         )}
         {tampered ? (
           crisis.corrected ? (
             <span className="tag green">📢 已校正</span>
           ) : crisis.currentStepIndex === 0 ? (
-            <button
-              type="button"
+            <HoldButton
               className="btn sm grow"
-              disabled={!inGame}
-              onClick={() => onCorrect(crisis.crisisId)}
-            >
-              📢 广播校正手册
-            </button>
+              label={noisy ? '📢 先去噪' : '📢 按住广播校正'}
+              title={
+                noisy
+                  ? '雪花遮挡，先去噪'
+                  : `按住 ${CORRECTION_HOLD_MS / 1000} 秒广播正确第一步`
+              }
+              holdMs={CORRECTION_HOLD_MS}
+              disabled={blocked}
+              onComplete={() => onCorrect(crisis.crisisId)}
+            />
           ) : (
             <span className="tag red">手册被篡改</span>
           )
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** A hold-to-confirm button: the signal only locks if the finger stays down. */
+function HoldButton({
+  label,
+  title,
+  holdMs,
+  disabled,
+  className,
+  onComplete,
+}: {
+  label: string;
+  title?: string;
+  holdMs: number;
+  disabled?: boolean;
+  className?: string;
+  onComplete: () => void;
+}) {
+  const timer = useRef<number | null>(null);
+  const [holding, setHolding] = useState(false);
+
+  const clear = () => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    setHolding(false);
+  };
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  // A radar glitch cancels a hold in progress; A has to clear the snow first.
+  useEffect(() => {
+    if (!disabled) return;
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    setHolding(false);
+  }, [disabled]);
+
+  const start = () => {
+    if (disabled || timer.current !== null) return;
+    setHolding(true);
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      setHolding(false);
+      onComplete();
+    }, holdMs);
+  };
+
+  return (
+    <button
+      type="button"
+      className={`radar-hold${holding ? ' holding' : ''}${className ? ` ${className}` : ''}`}
+      style={{ '--hold-ms': `${holdMs}ms` } as CSSProperties}
+      disabled={disabled}
+      title={title}
+      aria-label={title ?? label}
+      onPointerDown={(event) => {
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Synthetic pointer events have no capture target; the hold still works.
+        }
+        start();
+      }}
+      onPointerUp={clear}
+      onPointerCancel={clear}
+      onPointerLeave={clear}
+      onLostPointerCapture={clear}
+      onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+          event.preventDefault();
+          start();
+        }
+      }}
+      onKeyUp={(event) => {
+        if (event.key === ' ' || event.key === 'Enter') {
+          event.preventDefault();
+          clear();
+        }
+      }}
+      onBlur={clear}
+    >
+      <i className="holdfill" aria-hidden="true" />
+      <span className="holdlabel">{label}</span>
+    </button>
   );
 }
 

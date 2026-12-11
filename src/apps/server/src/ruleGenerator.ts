@@ -10,7 +10,6 @@ import {
   type ActionType,
   type CalibrationData,
   type ControlColor,
-  type ControlIcon,
   type ControlItem,
   type ControlType,
   type CrisisStep,
@@ -32,15 +31,11 @@ export const COLOR_LABELS: Record<ControlColor, string> = {
   green: '绿色',
 };
 
-export const ICON_LABELS: Record<ControlIcon, string> = {
-  bolt: '闪电',
-  flame: '火焰',
-  skull: '骷髅',
-  wave: '波浪',
-  gear: '齿轮',
-  biohazard: '生化',
-  star: '星标',
-  triangle: '三角',
+/** Spoken control shape. The console no longer prints icons, so this replaces them. */
+export const CONTROL_TYPE_LABELS: Record<ControlType, string> = {
+  button: '按键',
+  toggle: '开关',
+  valve: '旋钮',
 };
 
 /** Cipher words for the radar. They never name a console colour or icon. */
@@ -68,12 +63,12 @@ export function describeCue(cue: CrisisVisualCue): string {
 
 /** Spoken commands describe what to send, not a hidden physical gesture. */
 export const ACTION_LABELS: Record<ActionType, string> = {
-  tap: '点按',
+  tap: '点一下',
   double_tap: '连按两下',
-  toggle_on: '开关拨到开',
-  toggle_off: '开关拨到关',
-  rotate_cw: '旋钮顺时针转',
-  rotate_ccw: '旋钮逆时针转',
+  toggle_on: '拨到开',
+  toggle_off: '拨到关',
+  rotate_cw: '顺时针转',
+  rotate_ccw: '逆时针转',
 };
 
 export const CATEGORY_LABELS: Record<ManualCategory, string> = {
@@ -107,8 +102,8 @@ const RULE_TEMPLATES: readonly GaugeTemplate[] = [
 
 const CONDITION_DESCRIPTIONS: Record<RuleConditionType, string> = {
   SHIP_HEALTH_GT_60: '船体血量 > 60%',
-  SHARED_POWER_GTE_60: '共享电力 ≥ 60%',
-  RED_IN_TOP_ROW: '控制台第一排(前4个)有红色控件',
+  SHARED_POWER_GTE_60: '电力 ≥ 60%',
+  RED_IN_TOP_ROW: '操作台左侧按键区有红色按键',
 };
 
 const ALL_CONDITION_TYPES: readonly RuleConditionType[] = [
@@ -119,6 +114,18 @@ const ALL_CONDITION_TYPES: readonly RuleConditionType[] = [
 
 // 9 rules: 3x 1-step, 4x 2-step, 2x 3-step
 const RULE_STEP_COUNTS: readonly number[] = [1, 1, 1, 2, 2, 2, 2, 3, 3];
+
+/**
+ * B's console has three hardware zones, not eight identical cells:
+ * 0–3 are the four keys in the left-hand 2×2 bank, 4–5 are the two tall
+ * switch bays, 6–7 are the two oversized valve wells. `position < 4` is
+ * therefore the key bank the RED_IN_TOP_ROW condition asks about.
+ */
+const CONTROL_TYPE_POSITIONS: Readonly<Record<ControlType, readonly number[]>> = {
+  button: [0, 1, 2, 3],
+  toggle: [4, 5],
+  valve: [6, 7],
+};
 
 export function shuffleArray<T>(items: readonly T[]): T[] {
   const copy = [...items];
@@ -139,7 +146,7 @@ export function randomInt(min: number, max: number): number {
 }
 
 export function describeStep(step: CrisisStep): string {
-  const label = `${COLOR_LABELS[step.color]}${ICON_LABELS[step.icon]}`;
+  const label = `${COLOR_LABELS[step.color]}${CONTROL_TYPE_LABELS[step.controlType]}`;
   return `${label}：${ACTION_LABELS[step.actionType]}`;
 }
 
@@ -180,7 +187,7 @@ function buildSteps(
 export function getRuleBranchLabel(condition: RuleCondition, matches: boolean): string {
   return matches
     ? `条件成立 · ${condition.description}`
-    : `条件不成立 · 使用备用步骤`;
+    : '条件不成立 · 用备用步骤';
 }
 
 export function evaluateRuleCondition(
@@ -202,28 +209,40 @@ export function evaluateRuleCondition(
 }
 
 export function generateMatchData(): GeneratedMatchData {
-  // Four keys, two switches and two knobs, every match; colour, icon and slot are dealt anew.
-  const types: ControlType[] = CONTROL_TYPES.flatMap((type) =>
-    Array.from({ length: CONTROL_TYPE_COUNTS[type] }, () => type),
-  );
-  const shuffledTypes = shuffleArray(types);
+  // Four keys, two switches and two knobs, every match. Each kind keeps its
+  // own hardware zone. Colours must be unique inside a zone: the console no
+  // longer prints icons, so "red button / blue switch / green valve" is the
+  // whole identifier C reads to B.
   const icons = shuffleArray(CONTROL_ICONS);
-  const colors = shuffleArray([...CONTROL_COLORS, ...CONTROL_COLORS]);
-  const positions = shuffleArray([0, 1, 2, 3, 4, 5, 6, 7]);
+  const buttonColors = shuffleArray(CONTROL_COLORS);
+  const toggleColors = shuffleArray(CONTROL_COLORS).slice(0, CONTROL_TYPE_COUNTS.toggle);
+  const valveColors = shuffleArray(
+    CONTROL_COLORS.filter((color) => !toggleColors.includes(color)),
+  ).slice(0, CONTROL_TYPE_COUNTS.valve);
+  const colorsByType: Readonly<Record<ControlType, readonly ControlColor[]>> = {
+    button: buttonColors,
+    toggle: toggleColors,
+    valve: valveColors,
+  };
+  const panelControls: ControlItem[] = [];
+  let cursor = 0;
 
-  const panelControls: ControlItem[] = icons
-    .map((icon, index) => {
-      const controlType = shuffledTypes[index];
-      return {
-        id: `ctrl_${index}`,
-        color: colors[index],
-        icon,
+  for (const controlType of CONTROL_TYPES) {
+    const positions = CONTROL_TYPE_POSITIONS[controlType];
+    for (let slot = 0; slot < CONTROL_TYPE_COUNTS[controlType]; slot += 1) {
+      panelControls.push({
+        id: `ctrl_${cursor}`,
+        color: colorsByType[controlType][slot],
+        icon: icons[cursor],
         controlType,
-        position: positions[index],
-        state: 'idle' as const,
-      };
-    })
-    .sort((a, b) => a.position - b.position);
+        position: positions[slot],
+        state: 'idle',
+      });
+      cursor += 1;
+    }
+  }
+
+  panelControls.sort((a, b) => a.position - b.position);
 
   const stepCounts = shuffleArray(RULE_STEP_COUNTS);
 
@@ -334,19 +353,24 @@ export function createMatchPlan(): MatchPlan {
   actStarts[1] = actStarts[0] + randomInt(26, 32);
   actStarts[2] = actStarts[1] + randomInt(26, 32);
 
-  // Disruptions: none in the first act, then three or four spread over the rest,
-  // never close together. A radar glitch and a tampered handbook are always in
-  // the mix, so A's two jobs (去噪 and 广播校正) still matter every match; only
-  // their order and timing move.
-  const disruptCount = randomInt(3, 4);
+  // Disruptions: none in the first act, then four spread over the rest.
+  // Two are radar glitches and one tampers with the handbook, so A has to
+  // keep clearing snow and correcting lines instead of reporting once and
+  // waiting. The remaining slot is a panel/power disruption aimed at B.
+  const disruptCount = 4;
   const slots = Array.from({ length: disruptCount }, (_, index) => {
     const from = actStarts[0] + 2 + (index * (actStarts[2] - actStarts[0] - 12)) / disruptCount;
     const span = (actStarts[2] - actStarts[0] - 12) / disruptCount - 3;
     return from + Math.random() * Math.max(1, span);
   });
   const tamperSlot = randomInt(0, slots.length - 1);
-  let glitchSlot = randomInt(0, slots.length - 2);
-  if (glitchSlot >= tamperSlot) glitchSlot += 1;
+  const glitchCandidates = slots
+    .map((_, index) => index)
+    .filter((index) => index !== tamperSlot);
+  const glitchSlotA = pickRandom(glitchCandidates);
+  const notA = glitchCandidates.filter((index) => index !== glitchSlotA);
+  const farFromA = notA.filter((index) => Math.abs(index - glitchSlotA) > 1);
+  const glitchSlotB = pickRandom(farFromA.length > 0 ? farFromA : notA);
   const fillers: DisruptType[] = ['SHUFFLE_PANEL', 'DOUBLE_POWER_COST'];
   const disrupts: PlannedDisrupt[] = [];
   for (let index = 0; index < slots.length; index += 1) {
@@ -354,7 +378,7 @@ export function createMatchPlan(): MatchPlan {
     let type: DisruptType;
     if (index === tamperSlot) {
       type = 'FAKE_MANUAL_RULE';
-    } else if (index === glitchSlot) {
+    } else if (index === glitchSlotA || index === glitchSlotB) {
       type = 'RADAR_GLITCH';
     } else {
       const pool = fillers.filter((item) => item !== previous);
@@ -429,21 +453,38 @@ export function createCalibrationCrisisData(): CalibrationData {
 
 export function shufflePanelControls(controls: ControlItem[]): ControlItem[] {
   const originalOrder = controls.map((ctrl) => ctrl.id).join(',');
-  let positions = shuffleArray(controls.map((_, idx) => idx));
 
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const candidate = controls
-      .map((ctrl, idx) => ({ ...ctrl, position: positions[idx] }))
-      .sort((a, b) => a.position - b.position);
-    if (candidate.map((ctrl) => ctrl.id).join(',') !== originalOrder) {
-      return candidate;
+  // Keep each hardware kind in its own zone: keys stay on the top row,
+  // switches stay in the tall bays, valves stay in the big wells. Only the
+  // colour/icon identities move, which is exactly what the "first row red"
+  // condition needs and what B can re-read from the console.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const next: ControlItem[] = [];
+    for (const controlType of CONTROL_TYPES) {
+      const group = shuffleArray(controls.filter((ctrl) => ctrl.controlType === controlType));
+      const positions = CONTROL_TYPE_POSITIONS[controlType];
+      group.forEach((control, index) => {
+        next.push({ ...control, position: positions[index] ?? control.position });
+      });
     }
-    positions = shuffleArray(positions);
+    next.sort((a, b) => a.position - b.position);
+    if (next.map((ctrl) => ctrl.id).join(',') !== originalOrder) {
+      return next;
+    }
   }
 
-  return controls
-    .map((ctrl, idx) => ({ ...ctrl, position: (idx + 1) % controls.length }))
-    .sort((a, b) => a.position - b.position);
+  // Extremely unlikely fallback: rotate the keys so the layout still changes.
+  const fallback = controls.map((control) => ({ ...control }));
+  for (const controlType of CONTROL_TYPES) {
+    const group = fallback.filter((control) => control.controlType === controlType);
+    if (group.length < 2) continue;
+    const positions = group.map((control) => control.position);
+    group.forEach((control, index) => {
+      control.position = positions[(index + 1) % positions.length];
+    });
+    break;
+  }
+  return fallback.sort((a, b) => a.position - b.position);
 }
 
 export function corruptManualRule(

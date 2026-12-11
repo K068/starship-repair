@@ -10,6 +10,11 @@
       ],
       "port": 3103,
       "url": "http://localhost:3103"
+    },
+    {
+      "name": "starship-public",
+      "port": 443,
+      "url": "https://starship.8-148-74-218.sslip.io"
     }
   ]
 }
