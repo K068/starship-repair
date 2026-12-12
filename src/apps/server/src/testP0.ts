@@ -2,6 +2,7 @@ import { applyRouteBonus } from './route.js';
 import assert from 'node:assert/strict';
 import {
   ALL_ROLES,
+  DIFFICULTIES,
   BRIEFING_DURATION_MS,
   GAME_DURATION_SEC,
   MAX_OVERCLOCK_LEVEL,
@@ -15,7 +16,7 @@ import {
 } from '@starship/shared';
 import { computeRatingForRoom, GameEngine } from './gameEngine.js';
 import { createInitialStats, RoomError, RoomManager } from './roomManager.js';
-import { evaluateRuleCondition, generateMatchData } from './ruleGenerator.js';
+import { createMatchPlan, evaluateRuleCondition, generateMatchData } from './ruleGenerator.js';
 
 function makeRoom(phase: RoomState['phase'] = 'PLAYING'): RoomState {
   const manager = new RoomManager();
@@ -443,6 +444,52 @@ function testRouteRelay() {
   console.log('[p0] Route isolation, relay, reward cap, rematch and expiry passed');
 }
 
+function testCrewProgression() {
+  for (let trial = 0; trial < 50; trial++) {
+    for (const mode of ['easy', 'standard', 'crazy'] as const) {
+      const plan = createMatchPlan(mode);
+      const tamper = plan.disrupts.filter(d => d.type === 'FAKE_MANUAL_RULE');
+      assert.equal(tamper.length, { easy: 0, standard: 1, crazy: 2 }[mode]);
+      assert.ok(plan.ignitionAtSec + 16 <= DIFFICULTIES[mode].duration);
+      assert.ok(plan.disrupts.some(d => ['STATIC', 'ZERO_G', 'LOW_POWER'].includes(d.type)));
+      assert.ok(plan.disrupts.every((d, i) => d.atSec >= plan.actStarts[0] &&
+        d.atSec < plan.ignitionAtSec && (!i || d.atSec > plan.disrupts[i - 1].atSec)));
+    }
+  }
+
+  const manager = new RoomManager();
+  const engine = new GameEngine(manager, { onStateChanged() {}, onSfxTrigger() {} });
+  const { room, player } = manager.createRoom('a', 'A', 's-a', 'radar');
+  const id = room.roomId;
+  manager.joinRoom(id, 'b', 'B', 's-b', 'operator');
+  manager.toggleReady(id, 'a');
+  assert.throws(() => engine.setDifficulty(id, 'b', 'easy'), RoomError);
+  engine.setDifficulty(id, 'a', 'easy');
+  assert.equal(player.isReady, false);
+  room.winStreak = 2;
+  engine.train(id, 'a', 'begin');
+  const t = room.training!;
+  engine.train(id, 'b', 'report', t.id, 0);
+  engine.train(id, 'a', 'report', 'old', 0);
+  assert.equal(t.step, 0);
+  engine.train(id, 'a', 'report', t.id, 0);
+  assert.equal(t.step, 1);
+  engine.train(id, 'a', 'exit', t.id);
+  assert.equal(room.phase, 'LOBBY');
+  assert.equal(room.players.length, 2);
+  assert.equal(room.winStreak, 2);
+  manager.addBot(id, 'a');
+  manager.toggleReady(id, 'a');
+  manager.toggleReady(id, 'b');
+  engine.startGame(id, 'a', true);
+  engine.setDifficulty(id, 'a', 'crazy');
+  assert.equal(room.difficulty, 'easy');
+  assert.equal(room.remainingSec, 90);
+  engine.stopAll();
+  console.log('[v2.5] Plans, difficulty selection, isolated drills and stale inputs passed');
+}
+
+testCrewProgression();
 testRouteRelay();
 testFrozenBranchProjection();
 testBotHandbookIsolation();

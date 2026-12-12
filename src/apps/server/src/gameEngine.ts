@@ -3,7 +3,7 @@ import {
   BLACKOUT_DURATION_MS,
   BLACKOUT_POWER_THRESHOLD,
   BRIEFING_DURATION_MS,
-  GAME_DURATION_SEC,
+  ALL_ROLES, DRILL, DIFFICULTIES, type Difficulty,
   MAX_OVERCLOCK_LEVEL,
   MAX_PLAYERS,
   type ActionLog,
@@ -59,7 +59,7 @@ const TICK_SIM_MS = 500;
 const POWER_RECOVERY_PER_TICK = 1.5;
 const NORMAL_WRONG_POWER_COST = 20;
 const DOUBLE_WRONG_POWER_COST = 40;
-const WRONG_OP_HEALTH_COST = 5;
+
 /** Two taps on the same control within this window count as the manual's "连按 2 次". */
 const DOUBLE_TAP_WINDOW_MS = 450;
 
@@ -155,7 +155,7 @@ export class GameEngine {
   private readonly runtimes = new Map<string, RoomRuntime>();
   private readonly timeScale: number;
   /** Draws the match plan; tests pass a fixed one. */
-  private readonly planFactory: () => MatchPlan;
+  private readonly planFactory: (difficulty: Difficulty) => MatchPlan;
 
   constructor(
     private readonly roomManager: RoomManager,
@@ -176,6 +176,114 @@ export class GameEngine {
 
   getTimeScale(): number {
     return this.timeScale;
+  }
+
+  private drills = new Map<string, ReturnType<typeof setInterval>>();
+
+  setDifficulty(roomId: string, clientId: string, difficulty: Difficulty) {
+    const room = this.requireRoom(roomId);
+    if (room.phase !== 'LOBBY' || typeof difficulty !== 'string' ||
+        !Object.prototype.hasOwnProperty.call(DIFFICULTIES, difficulty)) return;
+    if (!this.requirePlayer(room, clientId).isHost) throw new RoomError('NOT_HOST', '只有房主能改难度');
+    if (room.difficulty === difficulty) return;
+    room.difficulty = difficulty;
+    room.remainingSec = DIFFICULTIES[difficulty].duration;
+    for (const player of room.players) player.isReady = player.isBot;
+    room.updatedAt = Date.now();
+    this.callbacks.onStateChanged(room, room.updatedAt);
+  }
+
+  train(roomId: string, clientId: string, action: string, id?: string, step?: number) {
+    const room = this.requireRoom(roomId);
+    const player = this.requirePlayer(room, clientId);
+    const t = room.training;
+    if (action === 'begin' && room.phase === 'LOBBY') {
+      if (!player.isHost) throw new RoomError('NOT_HOST', '只有房主能开始练习');
+      this.beginDrill(room);
+      return;
+    }
+    if (!t || id !== t.id) return;
+    if (action === 'exit') return this.endDrill(room);
+    if (t.completed || step !== t.step) return;
+    const task = DRILL[t.step];
+    if (task) {
+      if (task.role !== player.role || action !== task.action) return;
+      t.step++;
+    } else if (action === 'down' && !t.holding.includes(player.role)) {
+      t.holding.push(player.role);
+    } else if (action === 'up') {
+      t.holding = t.holding.filter(r => r !== player.role);
+      this.holdStarts.delete(room.roomId);
+    } else return;
+    room.updatedAt = Date.now();
+    this.callbacks.onStateChanged(room, room.updatedAt);
+  }
+
+  private holdStarts = new Map<string, number>();
+
+  private beginDrill(room: RoomState) {
+    room.phase = 'BRIEFING';
+    const t: NonNullable<RoomState['training']> = {
+      id: nextId('practice'), step: 0, holding: [], completed: false,
+    };
+    room.training = t;
+    const start = Date.now();
+    room.updatedAt = start;
+    let sent = start;
+    const assisted = new Set<Player['role']>();
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (now - start >= 120000) return this.endDrill(room);
+      if (t.completed) return;
+      const task = DRILL[t.step];
+      const automated = (role: Player['role']) =>
+        !room.players.some(p => p.role === role && p.isConnected && !p.isBot);
+      let changed = false;
+      if (task && automated(task.role) && now - room.updatedAt >= (t.step < 4 ? 2300 : 950)) {
+        t.step++;
+        changed = true;
+      } else if (!task) {
+        for (const role of ALL_ROLES) {
+          if (automated(role)) {
+            assisted.add(role);
+            if (!t.holding.includes(role)) {
+              t.holding.push(role);
+              changed = true;
+            }
+          } else if (assisted.delete(role)) {
+            t.holding = t.holding.filter(r => r !== role);
+            this.holdStarts.delete(room.roomId);
+            changed = true;
+          }
+        }
+        if (t.holding.length === 3) {
+          const since = this.holdStarts.get(room.roomId) ?? now;
+          this.holdStarts.set(room.roomId, since);
+          if (now - since >= 2000) t.completed = changed = true;
+        }
+      }
+      if (changed) room.updatedAt = now;
+      if (changed || now - sent >= 500) {
+        this.callbacks.onStateChanged(room, now);
+        sent = now;
+      }
+    }, 100);
+    this.drills.set(room.roomId, timer);
+    this.callbacks.onStateChanged(room, start);
+  }
+
+  private endDrill(room: RoomState) {
+    this.clearDrill(room.roomId);
+    room.training = null;
+    room.phase = 'LOBBY';
+    room.updatedAt = Date.now();
+    this.callbacks.onStateChanged(room, room.updatedAt);
+  }
+
+  private clearDrill(roomId: string) {
+    clearInterval(this.drills.get(roomId));
+    this.drills.delete(roomId);
+    this.holdStarts.delete(roomId);
   }
 
   startGame(roomId: string, clientId: string, skipBriefing = false): RoomState {
@@ -205,7 +313,7 @@ export class GameEngine {
 
     room.act = 1;
     room.elapsedSec = 0;
-    room.remainingSec = GAME_DURATION_SEC;
+    room.remainingSec = DIFFICULTIES[room.difficulty].duration;
     room.panelLayoutVersion = 1;
     room.lastOperationFeedback = null;
     room.shipHealth = 100;
@@ -241,7 +349,7 @@ export class GameEngine {
       briefingEndsAt: room.briefingEndsAt,
       nextCrisisAt: startNow,
       nextSecondCrisisAt: startNow + 6000,
-      plan: this.planFactory(),
+      plan: this.planFactory(room.difficulty),
       firedDisrupts: 0,
       firedCalibrations: 0,
       firedEmergencies: 0,
@@ -513,6 +621,7 @@ export class GameEngine {
         : NORMAL_WRONG_POWER_COST;
 
     room.sharedPower = Math.max(0, Number((room.sharedPower - powerCost).toFixed(1)));
+    const WRONG_OP_HEALTH_COST = DIFFICULTIES[room.difficulty].damage;
     room.shipHealth = Math.max(0, room.shipHealth - WRONG_OP_HEALTH_COST);
 
     this.appendLog(
@@ -568,7 +677,7 @@ export class GameEngine {
     room.radarNoiseLevel = Math.max(0, room.radarNoiseLevel - 25);
     player.stats.radarDenoise += 1;
     if (room.radarNoiseLevel === 0) {
-      if (room.activeDisrupt?.type === 'RADAR_GLITCH') {
+      if (room.activeDisrupt?.type === 'RADAR_GLITCH' || room.activeDisrupt?.type === 'STATIC') {
         room.activeDisrupt = null;
       }
       this.callbacks.onSfxTrigger(room.roomId, {
@@ -783,6 +892,7 @@ export class GameEngine {
     const runtime = this.runtimes.get(room.roomId);
     if (!runtime || room.phase !== 'PLAYING') return;
     const player = this.requirePlayer(room, clientId);
+    if (room.radarNoiseLevel > 0) return;
     if (player.role !== 'radar') {
       throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员 A 能通报');
     }
@@ -809,6 +919,7 @@ export class GameEngine {
     const runtime = this.runtimes.get(room.roomId);
     if (!runtime || room.phase !== 'PLAYING') return;
     const player = this.requirePlayer(room, clientId);
+    if (room.radarNoiseLevel > 0) return;
     if (player.role !== 'radar') {
       throw new RoomError('ROLE_NOT_ALLOWED', '只有雷达员 A 能广播校正');
     }
@@ -842,7 +953,7 @@ export class GameEngine {
     }
   }
 
-  rematch(roomId: string, clientId: string, rotateRoles = true): RoomState {
+  rematch(roomId: string, clientId: string, rotateRoles = true, quick = false): RoomState {
     const room = this.requireRoom(roomId);
     if (room.phase !== 'RESULT') {
       throw new RoomError('INVALID_PHASE', '结算后才能再来一局');
@@ -856,6 +967,8 @@ export class GameEngine {
     this.stopRoomTimer(room.roomId);
     this.runtimes.delete(room.roomId);
 
+    const restart = quick && room.players.length === MAX_PLAYERS &&
+      room.players.every(player => player.isBot || player.isConnected);
     if (rotateRoles) {
       this.roomManager.rotateRoles(room);
     }
@@ -867,7 +980,7 @@ export class GameEngine {
     room.briefingDismissedBy = [];
     room.act = 1;
     room.elapsedSec = 0;
-    room.remainingSec = GAME_DURATION_SEC;
+    room.remainingSec = DIFFICULTIES[room.difficulty].duration;
     room.panelLayoutVersion = 1;
     room.lastOperationFeedback = null;
     room.shipHealth = 100;
@@ -889,15 +1002,17 @@ export class GameEngine {
 
     for (const player of room.players) {
       player.isHoldingEmergency = false;
-      player.isReady = player.isBot;
+      player.isReady = restart || player.isBot;
       player.stats = createInitialStats();
     }
 
+    if (restart) return this.startGame(room.roomId, clientId);
     this.callbacks.onStateChanged(room, now);
     return room;
   }
 
   stopAll(): void {
+    for (const id of this.drills.keys()) this.clearDrill(id);
     for (const roomId of this.runtimes.keys()) {
       this.stopRoomTimer(roomId);
     }
@@ -939,11 +1054,10 @@ export class GameEngine {
     runtime.elapsedMs += activeTickMs;
     room.elapsedSec = Math.floor(runtime.elapsedMs / 1000);
     if (room.route) expireRoute(room.route, room.elapsedSec);
-    room.remainingSec = Math.max(0, GAME_DURATION_SEC - room.elapsedSec);
-    room.sharedPower = Math.min(
-      100,
-      Number((room.sharedPower + POWER_RECOVERY_PER_TICK).toFixed(1)),
-    );
+    room.remainingSec = Math.max(0, DIFFICULTIES[room.difficulty].duration - room.elapsedSec);
+    if (room.activeDisrupt?.type !== 'LOW_POWER') {
+      room.sharedPower = Math.min(100, Number((room.sharedPower + POWER_RECOVERY_PER_TICK).toFixed(1)));
+    }
 
     if (room.manualBlackoutUntil !== null && runtime.simNow >= room.manualBlackoutUntil) {
       room.manualBlackoutUntil = null;
@@ -970,7 +1084,7 @@ export class GameEngine {
       const actMessages: Record<GameAct, string> = {
         1: '第 1 幕：点火磨合',
         2: '☄️ 第 2 幕：小行星带！条件规则与盲调校准来袭',
-        3: '⚠️ 第 3 幕：信任危机！真假手册与双线并发警报',
+        3: room.difficulty === 'easy' ? '第 3 幕 · 注意连续操作的顺序' : '⚠️ 第 3 幕：信任危机！真假手册与并发警报',
         4: '🔥 第 4 幕：曲速跃迁！极限并发抢修',
       };
       this.callbacks.onSfxTrigger(room.roomId, {
@@ -995,7 +1109,7 @@ export class GameEngine {
       plannedCalibration !== undefined &&
       room.elapsedSec >= plannedCalibration &&
       !hasCalibration &&
-      room.activeCrises.length < 2
+      room.activeCrises.length < DIFFICULTIES[room.difficulty].cap
     ) {
       runtime.firedCalibrations += 1;
       this.spawnCalibrationCrisis(room, runtime);
@@ -1102,23 +1216,24 @@ export class GameEngine {
         runtime.ignitionTriggered = true;
         startIgnition(room, this.emergencyHost(room, runtime));
       } else {
-        // 4. Spawn sequence crises (two at once only from act 3 on)
-        const allowDual = room.act >= 3;
+        // 4. Increase concurrency in later acts, up to the room's difficulty cap.
+        const allowDual = room.act >= (room.difficulty === 'crazy' ? 2 : 3)
+          && room.activeCrises.length < DIFFICULTIES[room.difficulty].cap;
         if (room.activeCrises.length === 0 && runtime.simNow >= runtime.nextCrisisAt) {
           this.spawnSequenceCrisis(room, runtime);
           runtime.nextSecondCrisisAt = runtime.simNow + randomInt(3500, 6500);
         } else if (
           allowDual &&
-          room.activeCrises.length === 1 &&
+          room.activeCrises.length > 0 &&
           runtime.simNow >= runtime.nextSecondCrisisAt
         ) {
           this.spawnSequenceCrisis(room, runtime);
-          runtime.nextSecondCrisisAt = runtime.simNow + randomInt(6000, 9000);
+          runtime.nextSecondCrisisAt = runtime.simNow + (room.difficulty === 'crazy' ? 4000 : randomInt(6000, 9000));
         }
       }
     }
 
-    if (room.elapsedSec >= GAME_DURATION_SEC && room.emergency?.kind !== 'IGNITION') {
+    if (room.elapsedSec >= DIFFICULTIES[room.difficulty].duration && room.emergency?.kind !== 'IGNITION') {
       this.finishGame(room, runtime, false, 'WARP_TIMEOUT');
       return;
     }
@@ -1286,9 +1401,9 @@ export class GameEngine {
       };
     }
 
-    const callSign = room.activeCrises.some((crisis) => crisis.callSign === 'ALPHA')
-      ? 'BRAVO'
-      : 'ALPHA';
+    const callSign = (['ALPHA', 'BRAVO', 'CHARLIE'] as const).find(
+      sign => !room.activeCrises.some(crisis => crisis.callSign === sign),
+    )!;
     const crisis: ActiveCrisis = {
       crisisId: nextId('crisis'),
       callSign,
@@ -1303,7 +1418,7 @@ export class GameEngine {
       steps: resolvedSteps,
       currentStepIndex: 0,
       startedAt: runtime.simNow,
-      deadlineAt: runtime.simNow + timeoutMs,
+      deadlineAt: runtime.simNow + timeoutMs - (room.activeDisrupt?.type === 'ZERO_G' ? 2000 : 0),
       damageOnFail,
       branch,
     };
@@ -1321,9 +1436,9 @@ export class GameEngine {
 
   private spawnCalibrationCrisis(room: RoomState, runtime: RoomRuntime): void {
     const calibration = createCalibrationCrisisData();
-    const callSign = room.activeCrises.some((crisis) => crisis.callSign === 'ALPHA')
-      ? 'BRAVO'
-      : 'ALPHA';
+    const callSign = (['ALPHA', 'BRAVO', 'CHARLIE'] as const).find(
+      sign => !room.activeCrises.some(crisis => crisis.callSign === sign),
+    )!;
     const crisis: ActiveCrisis = {
       crisisId: nextId('cal'),
       callSign,
@@ -1343,7 +1458,7 @@ export class GameEngine {
       steps: [],
       currentStepIndex: 0,
       startedAt: runtime.simNow,
-      deadlineAt: runtime.simNow + 18000,
+      deadlineAt: runtime.simNow + (room.activeDisrupt?.type === 'ZERO_G' ? 16000 : 18000),
       damageOnFail: 20,
       calibration,
     };
@@ -1366,6 +1481,24 @@ export class GameEngine {
   /** Carry out one disruption of the given kind. Each kind of sabotage hurts a different crew member. */
   private runDisrupt(room: RoomState, runtime: RoomRuntime, type: DisruptType): void {
     switch (type) {
+      case 'ZERO_G':
+      case 'STATIC':
+      case 'LOW_POWER': {
+        const label = {
+          ZERO_G: '失重 · 新故障限时缩短 2 秒',
+          STATIC: '通讯干扰 · 雷达员连点去噪',
+          LOW_POWER: '供电不足 · 电力 -15，停充 8 秒',
+        }[type];
+        if (type === 'STATIC') room.radarNoiseLevel = Math.max(50, room.radarNoiseLevel);
+        if (type === 'LOW_POWER') room.sharedPower = Math.max(0, room.sharedPower - 15);
+        room.activeDisrupt = {
+          type, label, description: label, startedAt: runtime.simNow,
+          expiresAt: runtime.simNow + 8000,
+        };
+        this.appendLog(room, runtime, 'DISRUPT_TRIGGERED', undefined, label);
+        this.announceTo(room, label);
+        return;
+      }
       case 'SHUFFLE_PANEL': {
         room.panelControls = shufflePanelControls(room.panelControls);
         room.panelLayoutVersion += 1;
@@ -1475,6 +1608,7 @@ export class GameEngine {
     for (const player of room.players) player.isHoldingEmergency = false;
 
     if (room.route?.status === 'active') room.route.status = 'interrupted';
+    room.winStreak = victory ? room.winStreak + 1 : 0;
     room.phase = 'RESULT';
     room.activeCrises = [];
     room.manualBlackoutUntil = null;
@@ -1522,6 +1656,7 @@ export class GameEngine {
       timestamp: runtime.simNow,
       elapsedSec: room.elapsedSec,
       type,
+      shipHealth: room.shipHealth,
       actorClientId: actor?.clientId,
       actorName: actor?.name,
       actorRole: actor?.role,
@@ -1531,6 +1666,7 @@ export class GameEngine {
   }
 
   disposeRoom(roomId: string): void {
+    this.clearDrill(roomId);
     this.stopRoomTimer(roomId);
     this.runtimes.delete(roomId);
   }

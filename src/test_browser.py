@@ -42,6 +42,68 @@ class Repair(BrowserTest):
         button(p,"✅ 准备").wait_for()
         return p, p.evaluate("sessionStorage.getItem('starship_room_id')")
 
+    def test_tutorial(self):
+        host, code = self.host()
+        pages = [host, self.page(), self.page()]
+        for page in pages[1:]:
+            page.goto(self.base + "/?room=" + code)
+            button(page, "✅ 准备").wait_for()
+        crew = {p.locator(".frame").get_attribute("data-role"): p for p in pages}
+        a, b, c = crew["radar"], crew["operator"], crew["manual"]
+        button(host, "^疯狂$").click()
+        for p in pages:
+            p.get_by_text("最多 3 处故障").wait_for()
+        button(host, "新手练习").click()
+        button(a, "通报橙色圆形").click(delay=1150)
+        button(c, "紫色方形").click()
+        c.get_by_role("status").filter(has_text="再看一眼").wait_for()
+        button(c, "橙色圆形").click()
+        button(b, "红色按键").click()
+        button(a, "播报密钥").click()
+        for index, color in enumerate("蓝绿红黄"):
+            b.get_by_text(f"第 {index+1} / 4 个颜色").wait_for()
+            button(b, color+"色按键").click()
+        for p in pages:
+            button(p, "按住点火").focus()
+            p.keyboard.down("Space")
+        for p in pages:
+            button(p, "完成练习").wait_for()
+            p.keyboard.up("Space")
+        button(host, "完成练习").click()
+        for p in pages:
+            button(p, "✅ 准备").wait_for()
+            self.assertIn("最多 3 处故障", text(p))
+
+    def test_solo_training(self):
+        p, _ = self.host()
+        button(p, "^新手$").click()
+        button(p, "新手练习").click()
+        button(p, "全队跳过").click()
+        self.assertIn("最多 1 处故障", p.get_by_text("最多 1 处故障").inner_text())
+        seat = p.locator('.rolecard[data-role="manual"]')
+        if seat.is_enabled():
+            seat.click()
+        button(p, "新手练习").click()
+        button(p, "橙色圆形").click()
+        p.get_by_role("button", name="按住点火 · 2/3").click(delay=2500, timeout=16000)
+        button(p, "完成练习").click()
+        self.assertTrue(button(p, "加 AI").is_enabled())
+
+    def test_quick(self):
+        p, _ = self.host()
+        button(p, "^新手$").click()
+        for _ in range(2):
+            button(p, "加 AI").click()
+            p.wait_for_timeout(200)
+        role = p.locator(".frame").get_attribute("data-role")
+        button(p, "✅ 准备").click()
+        button(p, "点火起飞").click()
+        p.get_by_text("航行高光").wait_for(timeout=150000)
+        self.assertIn("团队默契度", text(p))
+        button(p, "换岗快速开局").click()
+        p.get_by_text("90 秒 · 四幕").wait_for()
+        self.assertNotEqual(role, p.locator(".frame").get_attribute("data-role"))
+
     def test_audio_mix(self):
         p, _ = self.host()
         p.get_by_text("音量设置", exact=True).click()

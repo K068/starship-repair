@@ -1,4 +1,4 @@
-import { GAME_DURATION_SEC, type ClientRoomView } from '@starship/shared';
+import { type ClientRoomView } from '@starship/shared';
 import { ROLE_META } from '../meta.ts';
 import { RoomQR } from '../RoomQR.tsx';
 import { Rules } from './Rules.tsx';
@@ -31,7 +31,7 @@ export function Portal({ view, connected, onEnterLobby, onJoinByCode }: Props) {
           <small>星际破船抢修队 · 曲速点火篇</small>
         </h1>
         <div className="row" style={{ justifyContent: 'center', gap: 6, marginTop: 6 }}>
-          <span className="tag hl">{GAME_DURATION_SEC} 秒一局</span>
+          <span className="tag hl">90–150 秒一局</span>
           <span className="tag">3 人同局</span>
           <span className="tag">各看一屏</span>
           <span className="tag">四幕</span>

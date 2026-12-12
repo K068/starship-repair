@@ -1,5 +1,6 @@
 import '../styles/hardware.css';
 import { useState, type CSSProperties } from 'react';
+import { DIFFICULTIES } from '@starship/shared';
 import type { ClientRoomView, ControlColor, ControlItem, ControlType } from '@starship/shared';
 import { EmergencyPanel } from '../ui.tsx';
 import { COLOR_LABEL, COLOR_HEX, remainSec } from '../meta.ts';
@@ -112,7 +113,7 @@ export function OperatorEnd({
         {feedbackFresh && feedback
           ? feedback.correct
             ? `✅ ${feedback.callSign} 第 ${feedback.stepIndex}/${feedback.totalSteps} 步正确`
-            : `❌ 操作错误 · 船体 -5% · 电力 -${doubleCost ? 40 : 20}%`
+            : `❌ 操作错误 · 船体 -${DIFFICULTIES[view.difficulty].damage}% · 电力 -${doubleCost ? 40 : 20}%`
           : ''}
       </div>
 
@@ -176,7 +177,7 @@ export function OperatorEnd({
 }
 
 /** One physical control: a dark seat, a thick key, one part on its face. */
-function ControlCard({
+export function ControlCard({
   control,
   area,
   seat,

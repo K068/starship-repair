@@ -2,7 +2,7 @@ import { RoutePanel } from './Route.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BLACKOUT_POWER_THRESHOLD,
-  GAME_DURATION_SEC,
+  DIFFICULTIES,
   STATE_BROADCAST_INTERVAL_MS,
   STATE_STALE_MS,
   SOCKET_EVENTS,
@@ -20,6 +20,7 @@ import { RadarEnd } from './ends/RadarEnd.tsx';
 import { OperatorEnd } from './ends/OperatorEnd.tsx';
 import { ManualEnd } from './ends/ManualEnd.tsx';
 import { Portal } from './screens/Portal.tsx';
+import { TrainingPanel } from './Training.tsx';
 import { Lobby } from './screens/Lobby.tsx';
 import { Result } from './screens/Result.tsx';
 import { clearRoomFromURL, roomIdFromURL } from './scan.ts';
@@ -449,7 +450,7 @@ export default function App() {
 
   /* ── 外壳状态 ── */
   const playing =
-    view?.phase === 'PLAYING' || view?.phase === 'BRIEFING';
+    !view?.training && (view?.phase === 'PLAYING' || view?.phase === 'BRIEFING');
   // In play the server pushes state every 500ms (simulated). Longer silence means a bad link.
   const staleMs =
     STATE_STALE_MS + STATE_BROADCAST_INTERVAL_MS / Math.max(1, view?.serverTimeScale ?? 1);
@@ -497,7 +498,7 @@ export default function App() {
             playing
               ? view.emergency?.kind === 'IGNITION'
                 ? remainSec(view.emergency.deadlineAt, view.serverNow)
-                : GAME_DURATION_SEC - view.elapsedSec
+                : view.remainingSec
               : undefined
           }
           tags={
@@ -572,6 +573,8 @@ export default function App() {
           view={view}
           clientId={clientId}
           isHost={isHost}
+          onDifficulty={difficulty => send(SOCKET_EVENTS.DIFFICULTY, { difficulty })}
+          onTrain={() => send(SOCKET_EVENTS.TRAIN, { action: 'begin' })}
           onSelectRole={(role: PlayerRole | 'random') =>
             emit(SOCKET_EVENTS.ROOM_SELECT_ROLE, { roomId: view.roomId, clientId, role })
           }
@@ -596,7 +599,11 @@ export default function App() {
       )}
 
       {/* 赛前简报：所有人读过再开局，最多 3 秒 */}
-      {view && !showPortal && view.phase === 'BRIEFING' && (
+      {view?.training && !showPortal && (
+        <TrainingPanel view={view} key={view.training.id + view.training.step}
+          send={action => send(SOCKET_EVENTS.TRAIN, { action, id: view.training?.id, step: view.training?.step })} />
+      )}
+      {view && !showPortal && !view.training && view.phase === 'BRIEFING' && (
         <div className="plate center" style={{ padding: '26px 14px' }}>
           <div className="kicker">赛前简报</div>
           <div className="strong" style={{ fontSize: 19, marginTop: 6 }}>
@@ -606,7 +613,7 @@ export default function App() {
             {ROLE_META[view.selfRole].desc}
           </div>
           <div className="row wrap tiny" style={{ justifyContent: 'center', gap: 6 }}>
-            <span className="tag">{GAME_DURATION_SEC} 秒 · 四幕</span>
+            <span className="tag">{DIFFICULTIES[view.difficulty].duration} 秒 · 四幕</span>
             <span className="tag">A 报线索</span>
             <span className="tag">C 查手册</span>
             <span className="tag">B 听令操作</span>
@@ -683,11 +690,11 @@ export default function App() {
         <Result
           view={view}
           isHost={isHost}
-          onRematch={() =>
+          onRematch={(quick) =>
             emit(SOCKET_EVENTS.ROOM_REMATCH, {
               roomId: view.roomId,
               clientId,
-              rotateRoles: true,
+              rotateRoles: true, quick,
             })
           }
           onLeave={exitToPortal}

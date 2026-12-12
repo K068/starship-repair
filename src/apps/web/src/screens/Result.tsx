@@ -1,3 +1,4 @@
+import { CrewHighlights } from '../CrewHighlights.tsx';
 import { FlightReport } from '../Route.tsx';
 import { useState } from 'react';
 import type { ClientRoomView, PlayerRole } from '@starship/shared';
@@ -6,7 +7,7 @@ import { ROLE_META } from '../meta.ts';
 interface Props {
   view: ClientRoomView;
   isHost: boolean;
-  onRematch: () => void;
+  onRematch: (quick: boolean) => void;
   onLeave: () => void;
 }
 
@@ -79,6 +80,7 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
         </div>
       </div>
 
+      <CrewHighlights view={view} />
       <FlightReport view={view} />
 
       {/* Per-role contribution */}
@@ -174,8 +176,13 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
 
       <div className="plate">
         <div className="row wrap" style={{ gap: 8 }}>
+          {isHost && view.players.length === 3 && view.players.every(p => p.isBot || p.isConnected) && (
+            <button type="button" className="btn green block" onClick={() => onRematch(true)}>
+              换岗快速开局 · 全员直接出发
+            </button>
+          )}
           {isHost && (
-            <button type="button" className="btn grow" onClick={onRematch}>
+            <button type="button" className="btn grow" onClick={() => onRematch(false)}>
               🔄 换角色再来一局
             </button>
           )}

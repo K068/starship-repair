@@ -139,6 +139,7 @@ export class RoomManager {
     const room: RoomState = {
       roomId,
       phase: 'LOBBY',
+      difficulty: 'standard', training: null, winStreak: 0,
       act: 1,
       elapsedSec: 0,
       remainingSec: GAME_DURATION_SEC,
@@ -660,6 +661,7 @@ export class RoomManager {
       selfClientId: viewer.clientId,
       selfRole: viewer.role,
       phase: room.phase,
+      difficulty: room.difficulty, training: room.training, winStreak: room.winStreak,
       act: room.act,
       elapsedSec: room.elapsedSec,
       remainingSec: room.remainingSec,

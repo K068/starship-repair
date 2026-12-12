@@ -124,6 +124,7 @@ function createSampleRoom(): RoomState {
   return {
     roomId: 'TEST',
     phase: 'RESULT',
+      difficulty: 'standard', training: null, winStreak: 0,
     act: 4,
     elapsedSec: 102,
     remainingSec: GAME_DURATION_SEC - 102,

@@ -24,6 +24,8 @@ export const SOCKET_EVENTS = {
   GAME_CALIBRATE_ADJUST: 'game:calibrate_adjust',
   GAME_EMERGENCY_HOLD_START: 'game:emergency_hold_start',
   GAME_EMERGENCY_HOLD_END: 'game:emergency_hold_end',
+  TRAIN: 'room:train',
+  DIFFICULTY: 'room:difficulty',
   GAME_ROUTE: 'game:route',
   GAME_EMERGENCY_TAP: 'game:emergency_tap',
   GAME_EMERGENCY_CODE_INPUT: 'game:emergency_code_input',
@@ -80,6 +82,7 @@ export interface RoomRematchPayload {
   roomId: string;
   clientId: string;
   rotateRoles?: boolean;
+  quick?: boolean;
 }
 
 export interface RoomActionPayload {
@@ -187,6 +190,8 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.GAME_CALIBRATE_ADJUST]: (payload: GameCalibrateAdjustPayload) => void;
   [SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START]: (payload: GameEmergencyHoldPayload) => void;
   [SOCKET_EVENTS.GAME_EMERGENCY_HOLD_END]: (payload: GameEmergencyHoldPayload) => void;
+  [SOCKET_EVENTS.TRAIN]: (payload: GameRadarActionPayload & { action: string; id?: string; step?: number }) => void;
+  [SOCKET_EVENTS.DIFFICULTY]: (payload: GameRadarActionPayload & { difficulty: import('./types.js').Difficulty }) => void;
   [SOCKET_EVENTS.GAME_ROUTE]: (payload: GameRadarActionPayload & { id: string; step: number; choice: number }) => void;
   [SOCKET_EVENTS.GAME_EMERGENCY_TAP]: (payload: GameEmergencyHoldPayload) => void;
   [SOCKET_EVENTS.GAME_EMERGENCY_CODE_INPUT]: (payload: GameEmergencyCodeInputPayload) => void;

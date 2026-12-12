@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ALL_ROLES, GAME_DURATION_SEC, type ClientRoomView, type PlayerRole } from '@starship/shared';
+import { ALL_ROLES, DIFFICULTIES, type Difficulty, type ClientRoomView, type PlayerRole } from '@starship/shared';
 import { ROLE_META } from '../meta.ts';
 import { RoomQR } from '../RoomQR.tsx';
 import { Modal } from '../ui.tsx';
@@ -13,6 +13,8 @@ interface Props {
   onToggleReady: () => void;
   onAddBot: () => void;
   onRemoveBot: () => void;
+  onTrain: () => void;
+  onDifficulty: (difficulty: Difficulty) => void;
   onStart: () => void;
 }
 
@@ -24,9 +26,10 @@ export function Lobby({
   onToggleReady,
   onAddBot,
   onRemoveBot,
-  onStart,
+  onTrain, onDifficulty, onStart,
 }: Props) {
   const self = view.players.find((p) => p.clientId === clientId) ?? null;
+  const mode = DIFFICULTIES[view.difficulty];
   const full = view.players.length >= 3;
   const missing = Math.max(0, 3 - view.players.length);
   const allReady = view.players.every((p) => p.isReady && (p.isConnected || p.isBot));
@@ -157,6 +160,27 @@ export function Lobby({
         </div>
       </div>
 
+      <div className="plate col" style={{ gap: 8 }}>
+        <div className="row between">
+          <strong>航行难度</strong>
+          {isHost ? <button className="btn sm ghost" onClick={onTrain}>30 秒新手练习</button> :
+            <span className="tag">由房主选择</span>}
+        </div>
+        <div className="row" style={{ gap: 6 }}>
+          {(Object.keys(DIFFICULTIES) as Difficulty[]).map(id => (
+            <button key={id} className={`btn sm grow ${view.difficulty === id ? '' : 'ghost'}`}
+              disabled={!isHost} aria-pressed={view.difficulty === id} onClick={() => onDifficulty(id)}>
+              {DIFFICULTIES[id].label}
+            </button>
+          ))}
+        </div>
+        <div className="small">{mode.duration} 秒 · 最多 {mode.cap} 处故障 · 按错扣 {mode.damage}% 船体</div>
+        <div className="tiny muted">
+          {{easy: '手册可靠，抢修时间更充裕', standard: '手册偶尔被篡改，注意雷达员纠正', crazy: '手册频繁被篡改，多处故障同时抢修'}[view.difficulty]}
+          {isHost && '。练习时空位由 AI 临时接手。'}
+        </div>
+      </div>
+
       {/* 操作 */}
       <div className="plate">
         <div className="row wrap" style={{ gap: 8 }}>
@@ -181,7 +205,7 @@ export function Lobby({
                 − 移除 AI
               </button>
               <button type="button" className="btn block" disabled={!full || !allReady} onClick={onStart}>
-                🚀 点火起飞（{GAME_DURATION_SEC} 秒）
+                🚀 点火起飞（{mode.duration} 秒）
                 {!full ? `· 还差 ${missing} 人` : !allReady ? '· 还有人没准备' : ''}
               </button>
             </>

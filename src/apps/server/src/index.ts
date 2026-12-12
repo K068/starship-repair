@@ -381,6 +381,24 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on(SOCKET_EVENTS.DIFFICULTY, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.setDifficulty(payload.roomId, payload.clientId, payload.difficulty);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
+  socket.on(SOCKET_EVENTS.TRAIN, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.train(payload.roomId, payload.clientId, payload.action, payload.id, payload.step);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
   socket.on(SOCKET_EVENTS.ROOM_START_GAME, (payload) => {
     try {
       requireSocketBinding(socket, payload.roomId, payload.clientId);
@@ -422,6 +440,7 @@ io.on('connection', (socket) => {
         payload.roomId,
         payload.clientId,
         payload.rotateRoles ?? true,
+        payload.quick === true,
       );
     } catch (err) {
       emitSocketError(socket, err);

@@ -1,4 +1,16 @@
 export const GAME_DURATION_SEC = 120;
+export const DIFFICULTIES = {
+  easy: { label: '新手', duration: 90, cap: 1, damage: 3 },
+  standard: { label: '标准', duration: GAME_DURATION_SEC, cap: 2, damage: 5 },
+  crazy: { label: '疯狂', duration: 150, cap: 3, damage: 8 },
+} as const;
+export type Difficulty = keyof typeof DIFFICULTIES;
+export interface Training {
+  id: string;
+  step: number;
+  holding: PlayerRole[];
+  completed: boolean;
+}
 export const MAX_PLAYERS = 3;
 export const ROOM_ID_LENGTH = 4;
 export const BLACKOUT_POWER_THRESHOLD = 30;
@@ -147,6 +159,9 @@ export type GameAct = 1 | 2 | 3 | 4;
 export type GameRating = 'S' | 'A' | 'B' | 'C' | 'F';
 
 export type DisruptType =
+  | 'ZERO_G'
+  | 'LOW_POWER'
+  | 'STATIC'
   | 'SHUFFLE_PANEL'
   | 'DOUBLE_POWER_COST'
   | 'RADAR_GLITCH'
@@ -285,7 +300,7 @@ export interface CalibrationData {
 
 export interface ClientOperatorCalibration {
   crisisId: string;
-  callSign: 'ALPHA' | 'BRAVO';
+  callSign: 'ALPHA' | 'BRAVO' | 'CHARLIE';
   label: string;
   progress: number;
   inZone: boolean;
@@ -296,7 +311,7 @@ export interface ClientOperatorCalibration {
 export interface ActiveCrisis {
   crisisId: string;
   /** Shared spoken call sign for simultaneous faults, e.g. ALPHA / BRAVO. */
-  callSign: 'ALPHA' | 'BRAVO';
+  callSign: 'ALPHA' | 'BRAVO' | 'CHARLIE';
   kind: CrisisKind;
   ruleId: string;
   ruleNumber: number;
@@ -318,7 +333,7 @@ export interface ActiveCrisis {
 
 export interface ClientActiveCrisis {
   crisisId: string;
-  callSign: 'ALPHA' | 'BRAVO';
+  callSign: 'ALPHA' | 'BRAVO' | 'CHARLIE';
   kind: CrisisKind;
   category: ManualCategory;
   visualCue: CrisisVisualCue;
@@ -410,6 +425,7 @@ export interface ActionLog {
   timestamp: number;
   elapsedSec: number;
   type: ActionLogType;
+  shipHealth?: number;
   actorClientId?: string;
   actorName?: string;
   actorRole?: PlayerRole;
@@ -457,6 +473,9 @@ export interface RouteEvent {
 export interface RoomState {
   roomId: string;
   phase: GamePhase;
+  difficulty: Difficulty;
+  training: Training | null;
+  winStreak: number;
   act: GameAct;
   elapsedSec: number;
   remainingSec: number;
@@ -467,7 +486,7 @@ export interface RoomState {
     feedbackId: string;
     controlId: string;
     crisisId: string;
-    callSign: 'ALPHA' | 'BRAVO';
+    callSign: 'ALPHA' | 'BRAVO' | 'CHARLIE';
     correct: boolean;
     stepIndex: number;
     totalSteps: number;
@@ -502,6 +521,9 @@ export interface ClientRoomView {
   selfClientId: string;
   selfRole: PlayerRole;
   phase: GamePhase;
+  difficulty: Difficulty;
+  training: Training | null;
+  winStreak: number;
   act: GameAct;
   elapsedSec: number;
   remainingSec: number;
@@ -510,7 +532,7 @@ export interface ClientRoomView {
     feedbackId: string;
     controlId: string;
     crisisId: string;
-    callSign: 'ALPHA' | 'BRAVO';
+    callSign: 'ALPHA' | 'BRAVO' | 'CHARLIE';
     correct: boolean;
     stepIndex: number;
     totalSteps: number;
@@ -544,3 +566,13 @@ export interface ClientRoomView {
   /** Simulated server-clock speed; 1 in production, higher in accelerated tests. */
   serverTimeScale: number;
 }
+
+export const DRILL = [
+  { role: 'radar', action: 'report', title: 'A 通报图案', hint: '雷达发现橙色圆形。把颜色和形状告诉 C，先别让 B 按键。' },
+  { role: 'manual', action: 'circle', title: 'C 查手册', hint: 'A 报告了橙色圆形。找出对应条目，告诉 B 要按什么。' },
+  { role: 'operator', action: 'red', title: 'B 排除故障', hint: 'C 的口令是「红键点一下」。按口令操作，别按雷达图案猜。' },
+  { role: 'radar', action: 'read', title: 'A 念点火密钥', hint: '故障排除了！把四个颜色按顺序念给 B。' },
+  ...(['blue', 'green', 'red', 'yellow'] as const).map(action => ({
+    role: 'operator' as const, action, title: 'B 输入密钥', hint: '按 A 念的顺序点四个键。蓝 → 绿 → 红 → 黄。',
+  })),
+] as const;

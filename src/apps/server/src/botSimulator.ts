@@ -130,7 +130,7 @@ export class BotSimulator {
         // 2. Report new sequence crises: until the radar reports one, the
             //    handbook shows nothing active for it. This is the radar's job.
         for (const crisis of sequenceCrises) {
-          if (!tracker.announcedRadarCrisisIds.has(crisis.crisisId)) {
+          if (!room.radarNoiseLevel && !tracker.announcedRadarCrisisIds.has(crisis.crisisId)) {
             tracker.announcedRadarCrisisIds.add(crisis.crisisId);
             // Tampered line: tell the crew the true first step instead of the handbook's.
             const correction = crisis.corrected ? null : this.needsCorrection(room, crisis);
@@ -145,6 +145,10 @@ export class BotSimulator {
                 liveRoom.phase !== 'PLAYING' ||
                 !liveRoom.activeCrises.some((c) => c.crisisId === crisis.crisisId)
               ) {
+                return;
+              }
+              if (liveRoom.radarNoiseLevel) {
+                tracker.announcedRadarCrisisIds.delete(crisis.crisisId);
                 return;
               }
               if (correction) {
@@ -319,7 +323,7 @@ export class BotSimulator {
           if (tracker.scheduledOperatorStepKey !== stepKey) {
             tracker.scheduledOperatorStepKey = stepKey;
             const stepIndex = primarySeq.currentStepIndex;
-            const delayMs = this.scaleDelay(2300 + Math.random() * 1800, 75);
+            const delayMs = this.scaleDelay((room.difficulty === 'standard' ? 2300 : 1500) + Math.random() * 1800, 75);
 
             this.schedule(tracker, delayMs, () => {
               const liveRoom = this.roomManager.getRoom(room.roomId);
@@ -339,7 +343,7 @@ export class BotSimulator {
               const expected = liveCrisis.steps[stepIndex];
               if (!expected) return;
 
-              const shouldMistake = Math.random() < this.mistakeProbability;
+              const shouldMistake = Math.random() < this.mistakeProbability * (room.difficulty === 'easy' ? 0.2 : 1);
               if (!shouldMistake) {
                 try {
                   this.gameEngine.handleOperateControl(

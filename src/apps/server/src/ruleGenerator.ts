@@ -348,7 +348,7 @@ export interface MatchPlan {
   crisisSteps: [number, number, number, number];
 }
 
-export function createMatchPlan(): MatchPlan {
+export function createMatchPlan(difficulty: import('@starship/shared').Difficulty = 'standard'): MatchPlan {
   const actStarts: [number, number, number] = [randomInt(20, 26), 0, 0];
   actStarts[1] = actStarts[0] + randomInt(26, 32);
   actStarts[2] = actStarts[1] + randomInt(26, 32);
@@ -420,6 +420,28 @@ export function createMatchPlan(): MatchPlan {
     return { atSec, kind, targetRole, holderRole };
   });
 
+  const hazards: DisruptType[] = ['ZERO_G', 'STATIC', 'LOW_POWER'];
+  if (difficulty === 'easy') {
+    return {
+      actStarts: [20, 40, 62], ignitionAtSec: 68,
+      calibrationAt: [36], emergencies: [{ ...emergencies[0], atSec: 48 }],
+      disrupts: [{ atSec: randomInt(22, 26), type: pickRandom(hazards) }],
+      crisisTimeoutMs: [21000, 22000, 23000, 24000], crisisSteps: [1, 1, 2, 2],
+    };
+  }
+  if (difficulty === 'crazy') {
+    const extra = hazards.splice(randomInt(0, 2), 1)[0];
+    const events: DisruptType[] = [extra, 'FAKE_MANUAL_RULE', 'RADAR_GLITCH',
+      hazards[0], pickRandom(fillers), 'FAKE_MANUAL_RULE', hazards[1], 'RADAR_GLITCH'];
+    return {
+      actStarts: [24, 62, 108], ignitionAtSec: 116,
+      calibrationAt: [32, 58, 85], emergencies: emergencies.map((e, i) => ({ ...e, atSec: 30 + i * 29 })),
+      disrupts: events.map((type, i) => ({ type, atSec: 25 + i * 11 + randomInt(0, 2) })),
+      crisisTimeoutMs: [12000, 15000, 18000, 18000], crisisSteps: [1, 2, 3, 3],
+    };
+  }
+  // Leave the opening and the four standard disruption slots intact.
+  disrupts.push({ atSec: actStarts[2] - 8, type: pickRandom(hazards) });
   return {
     actStarts,
     calibrationAt,

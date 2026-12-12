@@ -4,7 +4,7 @@ import { EmergencyPanel } from '../ui.tsx';
 import { CUE_COLOR_LABEL, CUE_ICON_LABEL, cueIconSvg, remainSec } from '../meta.ts';
 
 /** A report is a radio lock, not a single click; correction takes a little longer. */
-const REPORT_HOLD_MS = 1000;
+export const REPORT_HOLD_MS = 1000;
 const CORRECTION_HOLD_MS = 1250;
 
 interface Props {
@@ -239,7 +239,7 @@ function CrisisActions({
 }
 
 /** A hold-to-confirm button: the signal only locks if the finger stays down. */
-function HoldButton({
+export function HoldButton({
   label,
   title,
   holdMs,
