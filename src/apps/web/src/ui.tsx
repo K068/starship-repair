@@ -353,7 +353,7 @@ export function Bar({ value, tone = 'yellow' }: { value: number; tone?: 'red' | 
   const v = Math.max(0, Math.min(100, value));
   return (
     <div className={`bar ${tone}`}>
-      <i style={{ width: `${v}%` }} />
+      <i style={{ transform: `scaleX(${v / 100})` }} />
     </div>
   );
 }

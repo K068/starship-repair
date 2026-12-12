@@ -1,11 +1,10 @@
+import { makeStatePatch } from './statePatch.js';
 import { installVoice, leaveVoice } from './voice.js';
-import { existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { serveGame } from './staticFiles.js';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { gzip as gzipCb } from 'node:zlib';
-import { promisify } from 'node:util';
 import dotenv from 'dotenv';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
@@ -13,6 +12,7 @@ import { Server, type Socket } from 'socket.io';
 import {
   SOCKET_EVENTS,
   type ClientToServerEvents,
+  type ClientRoomView,
   type GameSfxTriggerPayload,
   type PlayerRole,
   type RoomState,
@@ -24,15 +24,14 @@ import { RoomError, RoomManager } from './roomManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const gzipAsync = promisify(gzipCb);
 
 dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 dotenv.config();
 
+const { version } = createRequire(import.meta.url)('../package.json');
 const PORT = Number(process.env.PORT || 3001);
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 const GAME_TIME_SCALE = Number(process.env.GAME_TIME_SCALE || 1);
-
 
 const fastify = Fastify({ logger: true });
 const roomManager = new RoomManager();
@@ -44,6 +43,7 @@ await fastify.register(cors, {
 fastify.get('/health', async () => ({
   ok: true,
   service: 'starship-repair-server',
+  version,
   rooms: roomManager.getRoomCount(),
   timestamp: Date.now(),
 }));
@@ -79,77 +79,7 @@ fastify.get('/lanips', async (request) => ({
   public: Boolean(PUBLIC_ORIGIN || isProxied(request.headers as Record<string, unknown>)),
 }));
 
-const WEB_DIST_DIR = path.resolve(__dirname, '../../web/dist');
-const MIME_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.json': 'application/json; charset=utf-8',
-  '.woff2': 'font/woff2',
-};
-
-if (existsSync(path.join(WEB_DIST_DIR, 'index.html'))) {
-  // 静态资源缓存 + gzip。
-  // 之前每个请求都读盘并明文回传，339KB 的 JS 在移动网络上要传很久；
-  // 这里按「文件路径 + mtime」缓存压缩结果，重复请求直接命中内存。
-  // 只用 Node 内置 zlib，不引新依赖。
-  const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json']);
-  const gzipCache = new Map<string, { mtimeMs: number; body: Buffer }>();
-
-  fastify.setNotFoundHandler(async (request, reply) => {
-    const rawUrl = (request.raw.url || '/').split('?')[0];
-    if (
-      (request.method !== 'GET' && request.method !== 'HEAD') ||
-      rawUrl.startsWith('/socket.io')
-    ) {
-      return reply.code(404).send({ error: 'Not Found' });
-    }
-
-    const relativePath = rawUrl === '/' ? 'index.html' : rawUrl.replace(/^\/+/, '');
-    const candidate = path.resolve(WEB_DIST_DIR, relativePath);
-    let targetFile = path.join(WEB_DIST_DIR, 'index.html');
-
-    if (candidate.startsWith(WEB_DIST_DIR)) {
-      try {
-        const info = await stat(candidate);
-        if (info.isFile()) {
-          targetFile = candidate;
-        }
-      } catch {
-        // Fallback to index.html for SPA routes
-      }
-    }
-
-    const ext = path.extname(targetFile).toLowerCase();
-    const mime = MIME_TYPES[ext] || 'application/octet-stream';
-    const acceptEncoding = String(request.headers['accept-encoding'] || '');
-    const wantGzip = acceptEncoding.includes('gzip') && COMPRESSIBLE.has(ext);
-
-    if (!wantGzip) {
-      return reply.type(mime).send(await readFile(targetFile));
-    }
-
-    const info = await stat(targetFile);
-    const cached = gzipCache.get(targetFile);
-    let body: Buffer;
-    if (cached && cached.mtimeMs === info.mtimeMs) {
-      body = cached.body;
-    } else {
-      body = await gzipAsync(await readFile(targetFile));
-      gzipCache.set(targetFile, { mtimeMs: info.mtimeMs, body });
-    }
-
-    return reply
-      .type(mime)
-      .header('content-encoding', 'gzip')
-      .header('vary', 'accept-encoding')
-      .header('cache-control', ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable')
-      .send(body);
-  });
-}
+await serveGame(fastify, path.resolve(__dirname, '../../web/dist'));
 
 const io = new Server<ClientToServerEvents, ServerToClientEvents>(fastify.server, {
   cors: {
@@ -190,19 +120,33 @@ function emitSfx(
   }
 }
 
+type ClientSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+// Baselines are scoped to a connection. Never diff a role's private fields against another seat.
+const baselines = new WeakMap<ClientSocket, ClientRoomView>();
+
+function sendState(
+  socket: ClientSocket, room: RoomState, id: string, now: number,
+  players?: ClientRoomView['players'],
+): void {
+  const compact = socket.handshake.auth?.statePatches === 1;
+  const state = roomManager.buildClientView(room, id, now, gameEngine.getTimeScale(), !compact, players);
+  const previous = baselines.get(socket);
+  const patch = previous && makeStatePatch(previous, state);
+  if (patch) socket.emit(SOCKET_EVENTS.GAME_STATE_PATCH, patch);
+  else socket.emit(SOCKET_EVENTS.GAME_STATE_UPDATE, { state });
+
+  // Lobby transitions and scoreboards are rare. Don't retain a full history between matches.
+  if (compact && (room.phase === 'PLAYING' || room.phase === 'BRIEFING')) baselines.set(socket, state);
+  else baselines.delete(socket);
+}
+
 function broadcastRoomState(room: RoomState, now = gameEngine.getRoomNow(room.roomId)): void {
   roomManager.bumpStateVersion(room);
+  const players = roomManager.projectPlayers(room);
   for (const player of room.players) {
-    if (!player.isConnected || !player.socketId) {
-      continue;
-    }
-    const view = roomManager.buildClientView(
-      room,
-      player.clientId,
-      now,
-      gameEngine.getTimeScale(),
-    );
-    io.to(player.socketId).emit(SOCKET_EVENTS.GAME_STATE_UPDATE, { state: view });
+    if (!player.isConnected || !player.socketId) continue;
+    const socket = io.sockets.sockets.get(player.socketId);
+    if (socket) sendState(socket, room, player.clientId, now, players);
   }
 }
 
@@ -263,6 +207,15 @@ const disconnectTimers = new WeakMap<RoomState['players'][number], NodeJS.Timeou
 io.on('connection', (socket) => {
   fastify.log.info({ socketId: socket.id }, 'Client connected');
 
+  socket.on(SOCKET_EVENTS.GAME_STATE_RESYNC, () => {
+    const binding = roomManager.getSocketBinding(socket.id);
+    if (!binding) return;
+    const room = roomManager.getRoom(binding.roomId);
+    if (!room) return;
+    baselines.delete(socket);
+    sendState(socket, room, binding.clientId, gameEngine.getRoomNow(room.roomId));
+  });
+
   socket.on(SOCKET_EVENTS.ROOM_CREATE, (payload) => {
     try {
       const { room, player } = roomManager.createRoom(
@@ -271,6 +224,7 @@ io.on('connection', (socket) => {
         socket.id,
         payload.preferredRole,
       );
+      baselines.delete(socket);
       void socket.join(room.roomId);
       socket.emit(SOCKET_EVENTS.ROOM_JOINED, {
         roomId: room.roomId,
@@ -284,18 +238,28 @@ io.on('connection', (socket) => {
 
   socket.on(SOCKET_EVENTS.ROOM_JOIN, (payload) => {
     try {
-      const { room, player, reconnected } = roomManager.joinRoom(
+      const { room, player, reconnected, replacedSocketId } = roomManager.joinRoom(
         payload.roomId,
         payload.clientId,
         payload.playerName,
         socket.id,
         payload.preferredRole,
       );
+      baselines.delete(socket);
       void socket.join(room.roomId);
       socket.emit(SOCKET_EVENTS.ROOM_JOINED, {
         roomId: room.roomId,
         playerId: player.clientId,
       });
+      if (replacedSocketId) {
+        leaveVoice(replacedSocketId);
+        const previous = io.sockets.sockets.get(replacedSocketId);
+        if (previous) {
+          baselines.delete(previous);
+          void previous.leave(room.roomId);
+          previous.emit(SOCKET_EVENTS.ROOM_LEFT, { roomId: room.roomId, clientId: player.clientId });
+        }
+      }
       if (reconnected) {
         botSimulator?.resumeHuman(room, player);
         clearTimeout(disconnectTimers.get(player));
@@ -382,6 +346,7 @@ io.on('connection', (socket) => {
     try {
       requireSocketBinding(socket, payload.roomId, payload.clientId);
       const { room } = roomManager.leaveRoom(payload.roomId, payload.clientId);
+      baselines.delete(socket);
       leaveVoice(socket.id);
       void socket.leave(payload.roomId.trim().toUpperCase());
       socket.emit(SOCKET_EVENTS.ROOM_LEFT, {
@@ -542,6 +507,7 @@ io.on('connection', (socket) => {
 
   installVoice(socket, roomManager);
   socket.on('disconnect', () => {
+    if (stopping) return;
     const result = roomManager.handleDisconnect(socket.id);
     if (result) {
       fastify.log.info(
@@ -581,9 +547,13 @@ function disposeRoom(id: string): void {
   botSimulator?.cleanupRoom(id);
 }
 
+let stopping = false;
 async function shutdown(): Promise<void> {
+  if (stopping) return;
+  stopping = true;
   botSimulator?.stopAll();
   gameEngine.stopAll();
+  io.disconnectSockets(true);
   await fastify.close();
   process.exit(0);
 }

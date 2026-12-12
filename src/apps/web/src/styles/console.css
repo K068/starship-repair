@@ -7,7 +7,7 @@
 
 @font-face {
   font-family: 'Smiley Sans';
-  src: url('/fonts/SmileySans-Oblique.subset.woff2') format('woff2');
+  src: url('../fonts/SmileySans-Oblique.subset.woff2') format('woff2');
   font-weight: 400 900;
   font-style: normal;
   font-display: swap;

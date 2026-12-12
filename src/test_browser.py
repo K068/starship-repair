@@ -1,7 +1,10 @@
 """仅针对本机测试实例。详见 README.md。"""
 import argparse
+import json
 import re
+import time
 import unittest
+
 from playwright.sync_api import sync_playwright
 
 parser = argparse.ArgumentParser(description="对本地构建运行浏览器回归用例，至少指定一个端口。")
@@ -111,6 +114,7 @@ class Repair(BrowserTest):
         p.get_by_label("音效音量").press("ArrowLeft")
         buses = "window.__audioDebug.debugBuses()"
         p.wait_for_function(f"{buses}.bgm.gain.value < .001 && Math.abs({buses}.sfx.gain.value - .2755) < .001")
+        self.assertFalse(p.evaluate("window.__audioDebug.state().scheduling"))
         p.evaluate("window.__audioDebug.setBgmMode('play',4,25,'IGNITION')")
         p.wait_for_timeout(250)
         self.assertLess(p.evaluate(f"{buses}.bgm.gain.value"), .001)
@@ -120,6 +124,7 @@ class Repair(BrowserTest):
         self.assertEqual(p.get_by_label("音效音量").input_value(), "95")
         button(p, "恢复默认").click()
         p.wait_for_function(f"Math.abs({buses}.bgm.gain.value - .115) < .001 && Math.abs({buses}.sfx.gain.value - .29) < .001")
+        self.assertTrue(p.evaluate("window.__audioDebug.state().scheduling"))
         button(p, "试听音效").click()
 
     def test_music(self):
@@ -136,7 +141,9 @@ class Repair(BrowserTest):
         p.evaluate("window.__audioDebug.setBgmMode('play',4,25,'IGNITION')")
         button(p, "🔊 声音").click()
         p.wait_for_function("window.__audioDebug.debugBuses().master.gain.value < .01")
+        self.assertFalse(p.evaluate(state)["scheduling"])
         button(p, "🔇 静音").click()
+        self.assertTrue(p.evaluate(state)["scheduling"])
         p.wait_for_function("window.__audioDebug.debugBuses().master.gain.value > .99")
         self.assertEqual(p.evaluate(state)["scene"], "warp")
         self.assertTrue(p.evaluate(state)["emergency"])
@@ -167,7 +174,7 @@ class Repair(BrowserTest):
             svg = game.locator("svg")
             inputs = [t.split("→")[0].strip() for t in svg.locator("text").all_text_contents()]
             target = inputs.index(signal)
-            def move(x, y, steps=1):
+            def move(x, y, steps=1, svg=svg, p=p):
                 point = svg.evaluate("""(svg, xy) => {
                     const p = new DOMPoint(...xy).matrixTransform(svg.getScreenCTM())
                     return [p.x, p.y]
@@ -243,7 +250,7 @@ class Repair(BrowserTest):
 
     def test_join(self):
         """对照组 · 另一名玩家可加入有效房间"""
-        p, code = self.host()
+        _host, code = self.host()
         q = self.page()
         q.goto(self.base + "/?room=" + code)
         button(q,"✅ 准备").wait_for()
@@ -306,6 +313,157 @@ class Repair(BrowserTest):
         button(p,"✅ 准备").click()
         p.wait_for_timeout(300)
         self.assertFalse(button(p,"点火起飞").is_enabled())
+
+    def test_victory(self):
+        """三台手机走完一局。只读取三端各自收到的内容，所有动作都点击实际控件。"""
+        pages = [self.page() for _ in range(3)]
+        views = {}
+        code = ""
+        def receive(page, data):
+            if not isinstance(data, str) or not data.startswith('42['):
+                return
+            event, payload = json.loads(data[2:])
+            if event == "game:state_update":
+                views[page] = payload["state"]
+            elif event == "game:state_patch":
+                self.assertEqual(views[page]["stateVersion"], payload["baseVersion"])
+                views[page].update(payload["changes"])
+
+        for i, p in enumerate(pages):
+            p.on("websocket", lambda ws, page=p: ws.on("framereceived", lambda data: receive(page, data)))
+            p.goto(self.base if i == 0 else self.base + "/?room=" + code)
+            if i == 0:
+                button(p, "进入大厅").click()
+                button(p, "^新手$").click()
+                code = p.evaluate("sessionStorage.getItem('starship_room_id')")
+            button(p, "✅ 准备").click()
+        crew = {views[p]["selfRole"]: p for p in pages}
+        radar, operator, manual = (crew[role] for role in ("radar", "operator", "manual"))
+        button(pages[0], "点火起飞").click()
+        radar.locator("[data-route]").wait_for(timeout=10000)
+        colors = {"red": "红色", "green": "绿色", "yellow": "黄色", "blue": "蓝色"}
+        labels = {"tap": "按键", "double_tap": "按键", "toggle_on": "开关：拨到开",
+                  "toggle_off": "开关：拨到关", "rotate_cw": "旋钮：顺时针转", "rotate_ccw": "旋钮：逆时针转"}
+        solved = set()
+        until = time.monotonic() + 125
+        while time.monotonic() < until:
+            radar.wait_for_timeout(85)
+            a = views[radar]
+            if a["phase"] == "RESULT":
+                break
+            event = a["emergency"]
+            if event:
+                if event["kind"] == "HOLD":
+                    button(crew[event["targetRole"]], "按住应急阀").click(delay=2200)
+                elif event["kind"] == "TAPS":
+                    button(crew[event["targetRole"]], "连点抢修").click()
+                elif event["stage"] == "code":
+                    holder = crew[event["holderRole"]]
+                    receiver = crew[event["entererRole"]]
+                    if not event["codeAnnounced"]:
+                        button(holder, "传达口令").click()
+                    else:
+                        keys = views[holder]["emergency"]["code"]
+                        label = colors[keys[len(event["entered"])]]
+                        receiver.get_by_role("button", name=label, exact=True).click()
+                else:
+                    for p in pages:
+                        target = button(p, "按住点火")
+                        target.hover()
+                        p.mouse.down()
+                    radar.get_by_text("航行高光").wait_for(timeout=10000)
+                    for p in pages:
+                        p.mouse.up()
+                    break
+                continue
+            if a["radarNoiseLevel"]:
+                button(radar, "去噪（干扰").click()
+                continue
+            if not a["activeCrises"]:
+                continue
+            crisis = a["activeCrises"][0]
+            if crisis["kind"] == "calibration":
+                cal = crisis["calibration"]
+                if not cal["inZone"]:
+                    button(operator, "调低" if cal["currentValue"] > cal["targetMax"] else "调高").click()
+                continue
+            key = (crisis["crisisId"], crisis["currentStepIndex"])
+            if key in solved:
+                continue
+            rule = next(rule for rule in views[manual]["manualRules"] if rule["visualCue"] == crisis["visualCue"])
+            alt = crisis.get("branch", {}).get("branch") == "alternate"
+            steps = rule["condition"]["altSteps"] if alt else rule["steps"]
+            step = steps[crisis["currentStepIndex"]]
+            action = step["actionType"]
+            target = button(operator, colors[step["color"]] + labels[action])
+            if action == "double_tap":
+                target.dblclick(delay=40)
+            else:
+                target.click()
+            solved.add(key)
+        self.assertTrue(solved)
+        for p in pages:
+            p.get_by_text("航行高光").wait_for()
+            self.assertTrue(views[p]["result"]["victory"], views[p]["result"]["reason"])
+            self.assertEqual(views[p]["actionLogs"][-1]["type"], "GAME_END")
+
+    def test_patch_recovery(self):
+        """丢包、连接告警、补发、AI 临时接管和同一座位重连。"""
+        host, code = self.host()
+        guest = self.page(width=360)
+        guest.add_init_script(r"""
+            window.recovery = {drop:false, requests:0, full:0, patches:0};
+            window.WebSocket = class Observed extends WebSocket {
+                constructor(...args) {
+                    super(...args);
+                    recovery.socket = this;
+                    this.addEventListener('message', e => {
+                        if (typeof e.data !== 'string' || !e.data.startsWith('42[')) return;
+                        const [event, payload] = JSON.parse(e.data.slice(2));
+                        if (event === 'game:state_patch') {
+                            if (recovery.drop) return e.stopImmediatePropagation();
+                            recovery.patches++;
+                        }
+                        if (event === 'game:state_update' && payload.state.phase === 'PLAYING') {
+                            recovery.full++;
+                            recovery.seat = payload.state.selfClientId;
+                            recovery.role = payload.state.selfRole;
+                            recovery.roster = payload.state.players;
+                        }
+                    });
+                }
+                send(data) {
+                    if (typeof data === 'string' && data.includes('game:state_resync')) recovery.requests++;
+                    return super.send(data);
+                }
+            };
+        """)
+        guest.goto(self.base + "/?room=" + code)
+        button(guest, "✅ 准备").click()
+        button(host, "加 AI").click()
+        button(host, "✅ 准备").click()
+        button(host, "点火起飞").click()
+        guest.wait_for_function("recovery.full === 1 && recovery.patches > 2", timeout=12000)
+        seat = guest.evaluate("[recovery.seat, recovery.role]")
+        guest.evaluate("recovery.drop = true")
+        guest.get_by_text("连接不稳定", exact=True).wait_for()
+        guest.evaluate("recovery.drop = false")
+        guest.wait_for_function("recovery.requests === 1 && recovery.full === 2")
+        guest.get_by_text("连接不稳定", exact=True).wait_for(state="hidden")
+        self.assertEqual(guest.evaluate("[recovery.seat, recovery.role]"), seat)
+        guest.context.set_offline(True)
+        guest.evaluate("recovery.socket.close()")
+        guest.get_by_text("正在重连", exact=True).wait_for()
+        guest.wait_for_timeout(3400)
+        guest.context.set_offline(False)
+        guest.wait_for_function("recovery.full === 3", timeout=12000)
+        guest.get_by_text("正在重连", exact=True).wait_for(state="hidden")
+        self.assertEqual(guest.evaluate("[recovery.seat, recovery.role]"), seat)
+        self.assertTrue(guest.evaluate("""recovery.roster.length === 3 &&
+            recovery.roster.every(p => p.isConnected) && recovery.roster.filter(p => p.isBot).length===1"""))
+        guest.evaluate("recovery.patches = 0")
+        guest.wait_for_function("recovery.patches > 1")
+        self.assertEqual(guest.evaluate("recovery.requests"), 1)
 
     def test_delayed_lan(self):
         """G07 延迟返回地址后入房链接无需点击就能更新"""

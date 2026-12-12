@@ -1,180 +1,83 @@
 # 错位视野 · 星际破船抢修队
 
-> 3 人同局的非对称信息协同派对游戏。**每人手机界面完全不同**，谁也看不到全貌，只能靠嘴吼。
->
-> A 报图案，C 查手册，B 动手抢修。撑过四幕，三人一起点火跃迁。
+**三个人，三块屏幕，一艘等着抢修的飞船。** 雷达员看得见故障，手册员查得到解法，操作手摸得到控件。把一句口令传对，船就能多撑一会儿。最后，全队得同时按住点火钮。
 
-[![在线试玩](https://img.shields.io/badge/在线试玩-立即开玩-ff8b82?style=for-the-badge)](https://cuowei-party-game-61213.app.workbuddy.host/?sharecode=FR5KERRQSO)
-[![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[下载 V3.0.0 正式版](https://github.com/K068/starship-repair/releases/tag/v3.0.0) · [产品需求](product/README.md) · [用户流程](product/user-flow.md) · [界面图集](product/ui-wireframes/README.md) · [实现说明](src/README.md) · [测试报告](src/docs/V3.0性能与测试.md)
 
-**在线试玩（手机扫码即玩）**：<https://cuowei-party-game-61213.app.workbuddy.host/?sharecode=FR5KERRQSO>
+| ① 雷达员 A 报故障 | ② 手册员 C 查步骤 | ③ 操作手 B 动手 |
+|:---:|:---:|:---:|
+| ![雷达显示 ALPHA 粉色圆环](product/ui-wireframes/radar.png) | ![引擎舱手册中粉色圆环对应绿色按键](product/ui-wireframes/manual.png) | ![操作台左上角是绿色按键](product/ui-wireframes/operator.png) |
+| “ALPHA，粉色圆环！” | “绿色按键，点一下。” | 点左上角绿键，确认反馈。 |
 
-> 链接必须完整带上 `?sharecode=...` 参数，这是托管网关的访问凭证。
+三张图来自同一局的第 7 秒。下一局手册和控件会重新生成，记住说话顺序就够了。
 
----
+## 如何部署
 
-## 怎么玩
+### 方式一　运行发布包
 
-房主进入大厅后，可以把房间码或二维码发给队友。正式出发前，空位可用「加 AI」补齐。第一次玩建议先选好岗位，再由房主点击「30 秒新手练习」。练习自动补齐空位，不占正式席位，不扣船体，也不影响连胜。任何人都可以让全队跳过练习。
+房主电脑需要 [Node.js](https://nodejs.org/) 22 或更新版本，推荐 24 LTS。队友只需要手机浏览器。
 
-队友不在身边时，每个人都可以点右上角「加入语音并开麦」。静音后仍能听队友说话，退出语音会释放麦克风。
+1. 打开 [GitHub Releases](https://github.com/K068/starship-repair/releases/tag/v3.0.0)，下载 **`starship-repair-v3.0.0.zip`**。GitHub 自动生成的 `Source code` 需要按方式二构建。
+2. 完整解压。Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录执行 `sh start.sh`。所有平台都能直接执行 `node start.mjs`。
+3. 保持终端运行，房主打开 <http://localhost:3001>。同一局域网内的队友用系统浏览器扫二维码，或打开页面上的局域网地址再输入四位房间号。
+4. 访问 <http://localhost:3001/health> 可检查服务。正常时会看到 `ok` 为 `true`、`version` 为 `3.0.0`。按 Ctrl+C 停止服务。
 
-### 第一次抢修
+包内带编译产物与运行依赖。安装好 Node.js 后，局域网游玩无需外网、数据库或第三方服务账号。可用同页的 `SHA256SUMS.txt` 校验下载。
 
-1. **A · 监控雷达员** 读出故障代号、颜色和形状，按住通报 1 秒。遇到雪花，先连点去噪。
-2. **C · 残缺手册员** 找到对应图案。遇到条件规则，先问队友仪表读数，再按顺序念出每一步的颜色、控件和动作。
-3. **B · 疯狂操作手** 听口令操作四个按键、两个开关和两个旋钮。按键区分单击和双击，开关点上半打开、下半关闭，旋钮点左半逆时针转、右半顺时针转。
+### 方式二　从源码部署
 
-练习里橙色圆形对应红键单击。正式对局每局重新生成规则和控件，别背练习答案。同时出现多处故障时，先说代号再说动作，优先处理即将超时的故障。
+使用 Git、Node.js 22+ 和 pnpm 10.15.1。以下命令构建并启动前后端，默认只需一个端口。
 
-### 航行难度
+```sh
+git clone --branch v3.0.0 --depth 1 https://github.com/K068/starship-repair.git
+cd starship-repair/src
+npm install --global pnpm@10.15.1
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start
+```
 
-| 难度 | 航行计时 | 同时故障上限 | 操作台误操作损伤 | 手册篡改 |
-|---|---:|---:|---:|---|
-| 新手 | 90 秒 | 1 | 3% | 无 |
-| 标准 | 120 秒 | 2 | 5% | 偶尔 |
-| 疯狂 | 150 秒 | 3 | 8% | 频繁 |
+开发时可将最后两条换成 `pnpm dev`，前端访问 <http://localhost:5173>，服务端使用 3001。正式构建更新后重启服务，确保页面和静态资源属于同一版。
 
-房主切换难度后，真人船员要重新准备。开局航线接力有 16 秒，三人传完信号可延长后续抢修时间。失重会缩短新故障的时限，供电不足会损失 15 点电力并暂停自动充电 8 秒，通讯干扰需要 A 去噪。看到手册篡改提示时，A 要及时广播校正。
+### 局域网与 HTTPS
 
-### 点火与结算
+- **手机扫码**需要连接到同一可互访的网络。手机上的 localhost 指向手机自己。多网卡环境可用 `PUBLIC_ORIGIN` 指定实际访问地址，防火墙需允许队友访问游戏端口。
+- **网页开麦**需要可信 HTTPS 或本机 localhost，并由玩家主动允许麦克风。手机通过普通 HTTP 局域网地址仍可游戏。同桌直接说话即可。详见[语音说明](src/docs/线上开麦接入说明.md)。
+- **公网部署**时，在域名入口配置 HTTPS，将根路径、`/socket.io/` 和 `/voice-capture.js` 一起转发至同一服务，保留 WebSocket 升级头。[Nginx 示例](src/deploy/nginx.conf)提供 HTTP 反向代理，证书需单独配置。房间存在进程内存中，请按[单进程配置](src/deploy/ecosystem.config.cjs)运行。重启会结束当前对局。
 
-船体归零或错过点火都会失败。第四幕可能提前进入点火，此时改用独立倒计时。A 念出四个颜色，B 按顺序输入。密钥正确后，三个人同时按住点火钮满 2 秒即可跃迁。
+可选配置写在仓库根目录或运行包根目录的 `.env`，参照[示例](.env.example)。修改后重启。
 
-结算显示航行高光、岗位贡献、趣味称号和房间连胜。团队默契度按故障和应急任务的成功次数占已判定次数的比例计算，输错密钥计一次失败。连胜在失败或房间销毁时清零。房主可以换岗回房间重新准备，也可以在全员在线时选择「换岗快速开局」，直接带原班船员进入下一局简报。
-
----
-
-## 界面
-
-| 门户（建房出码） | A · 雷达员 | B · 操作手 | C · 手册员 |
-|---|---|---|---|
-| ![门户](docs/screenshots/01-门户-二维码.jpg) | ![A](docs/screenshots/05-对局-A雷达员.jpg) | ![B](docs/screenshots/06-对局-B操作手.jpg) | ![C](docs/screenshots/07-对局-C手册员.jpg) |
-
-大厅与结算：
-
-| 大厅 | 泄压 | 结算 |
+| 变量 | 默认值 | 作用 |
 |---|---|---|
-| ![大厅](docs/screenshots/03-大厅-B操作手.jpg) | ![泄压](docs/screenshots/08-泄压-B操作手.jpg) | ![结算](docs/screenshots/09-结算-B操作手.jpg) |
+| `PORT` | `3001` | HTTP 与 Socket.IO 共用的监听端口 |
+| `PUBLIC_ORIGIN` | 自动识别 | 二维码使用的地址，例如 `https://game.example.com`，不带路径 |
+| `CORS_ORIGIN` | `*` | 允许访问的前端来源，多个地址用英文逗号分隔 |
+| `GAME_TIME_SCALE` | `1` | 仅供本地测试加速，正常游玩保持 1 |
 
-更多截图见 [`docs/screenshots/`](docs/screenshots/)。
+## 第一局怎么玩
 
----
+1. 进入大厅，选一个空闲岗位。房主可开启「30 秒新手练习」，空位会临时有人代做。正式开局前用「加 AI」补齐空位，所有真人点「准备」，房主点「点火起飞」。
+2. 开局有 16 秒的航线接力。轮到你才操作，雷达转指针、手册滑译码盘、操作台拖线。成功给后续故障加时，错过仍可继续。
+3. 同时出现多处故障时先报代号，优先处理倒计时最短的一处。船体归零即失败。进入点火后，A 念出四个颜色并点「传达口令」，B 依次输入，全员同时按住点火钮满 2 秒。
+4. 结算页显示航行高光和每人贡献。房主可换岗回大厅，或在所有人在线时直接换岗再来一局。
 
-## 技术架构
+## 仓库导航
 
-```
-src/
-├── apps/
-│   ├── server/          Fastify + Socket.IO，持有全部状态与判定权
-│   │   └── src/
-│   │       ├── gameEngine.ts    玩法：波次、步骤、判定、泄压、捣乱鬼
-│   │       ├── roomManager.ts   房间 + 按角色裁剪视图（信息隔离在这里）
-│   │       ├── battleReport.ts  本地战报与船员称号
-│   │       └── botSimulator.ts  AI 补位
-│   └── web/             React 19 + Vite 6，零游戏逻辑，只渲染快照
-│       └── src/
-│           ├── ends/           三端界面：RadarEnd / OperatorEnd / ManualEnd
-│           ├── audio.ts        WebAudio 实时合成的音乐与音效（零音频文件）
-│           ├── press.ts        触摸按压反馈
-│           └── scan.ts         扫码地址解析
-└── packages/shared/     前后端共享的类型、事件契约、规则常量
-```
-
-### 几个关键设计
-
-**前端零游戏逻辑**。客户端只做两件事：渲染服务端下发的快照、上报操作。所有判定（步骤对错、泄压误差、计时）在 Node 服务端。
-
-**身份不可伪造**。操作事件里的角色从服务端 `room.players` 查，客户端 payload 里的任何身份字段都不可信。
-
-**时间戳以服务端为准**。泄压同步误差用服务端接收时刻算，不采信客户端时钟。
-
-**单端口部署**。3001 端口同时跑 Socket.IO 和静态托管前端产物，一个进程搞定。
-
-**零音频文件**。背景音乐（D 小调 i–VI–III–VII，92 BPM）和操作音效全部用 WebAudio 实时合成，双总线分离（音乐不压缩，音效挂限幅器）。
-
-**移动端优先**。触摸按压反馈走 `data-*` 属性（React 重渲染不会冲掉）、滑杆和线缆拖动直接写 DOM 绕过 React 渲染周期、静态资源 gzip + 强缓存。
-
----
-
-## 本地运行
-
-```bash
-cd src
-pnpm install
-pnpm build          # 构建 shared → server → web
-pnpm start          # 单端口启动，默认 3001
+```text
+.
+├── README.md                   部署与快速试玩
+├── src/
+│   ├── README.md               工程实现说明
+│   ├── apps/web/               游戏界面、控件、音频
+│   ├── apps/server/            房间、规则、结算、语音转发
+│   ├── packages/shared/        类型、事件和音频编解码
+│   ├── deploy/                 反向代理与进程配置
+│   ├── scripts/                性能测量与打包
+│   └── docs/                   测试报告与语音接入说明
+└── product/
+    ├── README.md               产品需求文档（PRD）
+    ├── user-flow.md            用户流程图
+    └── ui-wireframes/          三端界面、接力与结算截图
 ```
 
-打开 <http://localhost:3001>，同局队友用手机扫页面上的二维码。
-
-开发模式（前后端分离热重载）：
-
-```bash
-pnpm dev
-```
-
-### 环境变量
-
-复制 `.env.example` 为 `.env`，全部可选：
-
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `PORT` | `3001` | 服务监听端口 |
-| `CORS_ORIGIN` | `*` | 允许的跨域 Origin，逗号分隔 |
-| `GAME_TIME_SCALE` | `1` | 对局时间倍率，**只在自动化测试时调大** |
-
-### 局域网联机
-
-同一 Wi‑Fi 下手机扫码即可。如果房主用 `localhost` 打开页面，二维码会自动换成本机局域网 IP（`/lanips` 接口提供）。
-
----
-
-## 验证脚本
-
-`src/` 下有一组自动化验证脚本，都可以直接跑：
-
-| 脚本 | 作用 |
-|---|---|
-| `verify-fullround.mjs` | socket.io-client 直连三端跑完整局（不经过浏览器） |
-| `verify-touch-slider.py` | CDP 派发真实触摸事件，量滑杆跟手偏差 |
-| `verify-cable-drag.py` | 线缆拖动：轻点不误触、拖过阈值才触发 |
-| `verify-tap-latency.py` | 点击响应：按压反馈是否即时、是否创建音频节点 |
-| `verify-audio-level.py` | 分总线量音乐与音效电平 |
-| `verify-audio-e2e.py` | 三端整局 + 音频触发计数 |
-| `verify-public-scan.py` | 公网「房主出码 → 手机扫码进同一房」链路 |
-
-Python 脚本需要 `playwright` 和 `pillow`。
-
----
-
-## 仓库结构
-
-```
-├── src/                 源码（pnpm workspace monorepo）
-├── demo/                早期单文件可玩 demo（规则与视觉的源头，双击即玩）
-├── docs/                设计文档、路演脚本、真机测试清单、部署方案
-│   └── screenshots/     界面截图
-├── product/             原始产品文档与线框图
-├── deploy/              部署脚本（早期版本，端口需按 3001 调整）
-├── .env.example         环境变量模板
-└── LICENSE              MIT
-```
-
----
-
-## 已知限制
-
-- **网页语音**需要 HTTPS 或 localhost。普通 HTTP 局域网地址和部分内置浏览器可能无法开麦。详见[语音部署和测试](docs/线上开麦接入说明.md)。
-- **域名与备案**。当前托管在平台域名下，如需自有域名 + ICP 备案，服务器必须是中国大陆、包年包月、至少 3 个月，且域名所有者与云账号实名同一人。
-- **观战端未实现**。`buildClientView` 对非玩家身份会抛 `PLAYER_NOT_FOUND`。
-- **`deploy/` 目录是早期脚本**，按老端口 8080 写的，未跟随单端口改造。
-
----
-
-## License
-
-[MIT](./LICENSE)
+项目代码采用 [MIT 许可](LICENSE)。[得意黑字体](src/apps/web/public/LICENSE-SmileySans.txt)和[音效素材](src/apps/web/public/sfx/quiet/CREDITS.txt)沿用各自的许可与署名。前端构建会生成 `THIRD-PARTY.txt`。

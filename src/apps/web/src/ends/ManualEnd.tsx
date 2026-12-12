@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import {
   type ClientManualRule,
   type ClientRoomView,
@@ -133,7 +133,7 @@ export function ManualEnd({
 }
 
 /** One plain handbook entry. No active markers, no progress, no call signs. */
-function RuleLine({ rule }: { rule: ClientManualRule }) {
+const RuleLine = memo(function RuleLine({ rule }: { rule: ClientManualRule }) {
   return (
     <div className="manual-rule">
       <div className="mhead">
@@ -169,7 +169,7 @@ function RuleLine({ rule }: { rule: ClientManualRule }) {
       ) : null}
     </div>
   );
-}
+});
 
 function StepList({ steps }: { steps: ClientManualRule['steps'] }) {
   return (

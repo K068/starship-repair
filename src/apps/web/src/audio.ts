@@ -1,4 +1,5 @@
 import type { SfxType } from '@starship/shared';
+import { withShare } from './scan.ts';
 
 /* ───────── 上下文与总线 ───────── */
 
@@ -39,7 +40,9 @@ export function applyMix(value: Mix) {
   mix = { music: level(value.music), effects: level(value.effects) };
   if (ctx && sfxBus && bgmBus) {
     sfxBus.gain.setTargetAtTime(SFX_VOLUME * (mix.effects / 100), ctx.currentTime, 0.025);
-    if (timer !== undefined) bgmBus.gain.setTargetAtTime(musicLevel(), ctx.currentTime, 0.025);
+    if (!mix.music) stopBgm();
+    else if (timer === undefined) startBgm();
+    else bgmBus.gain.setTargetAtTime(musicLevel(), ctx.currentTime, 0.025);
   }
   try {
     localStorage.setItem(mixKey, JSON.stringify(mix));
@@ -58,7 +61,7 @@ function ensure(): AudioContext | null {
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return null;
     ctx = new Ctx();
-    void loadDeck(ctx);
+    if (mix.effects) void loadDeck(ctx);
 
     master = ctx.createGain();
     master.gain.value = 1;
@@ -268,7 +271,7 @@ const localCues: Record<LocalSfx, Cue> = {
 const deckUrl = new URL('./deck.wav', import.meta.url).href;
 let deck: Promise<AudioBuffer | null> | undefined;
 function loadDeck(c: AudioContext) {
-  return (deck ??= fetch(deckUrl)
+  return (deck ??= fetch(withShare(deckUrl))
     .then((r) => {
       if (!r.ok) throw new Error('Audio unavailable');
       return r.arrayBuffer();
@@ -282,7 +285,7 @@ function loadDeck(c: AudioContext) {
 let lastCue: Cue | undefined;
 let lastTime = -1;
 function sample(name: Cue) {
-  if (muted) return;
+  if (muted || !mix.effects) return;
   const c = ensure();
   if (!c || !sfxBus) return;
   const bus = sfxBus;
@@ -291,7 +294,7 @@ function sample(name: Cue) {
   lastCue = name;
   lastTime = now;
   void loadDeck(c).then((buffer) => {
-    if (!buffer || muted || c.currentTime - now > 0.15) return;
+    if (!buffer || muted || !mix.effects || c.currentTime - now > 0.15) return;
     const node = c.createBufferSource();
     node.buffer = buffer;
     node.connect(bus);
@@ -520,7 +523,9 @@ export function setBgmMode(mode: BgmMode, act = 1, hull = 100, directive?: strin
 }
 export function startBgm(mode?: BgmMode) {
   if (mode) setBgmMode(mode);
-  if (document.hidden || !wantBgm || !ensure() || !ctx || !bgmBus || timer !== undefined) return;
+  // A muted tab should not wake up 25 times a second to schedule silent oscillators.
+  if (timer !== undefined || document.hidden || !wantBgm || muted || !mix.music) return;
+  if (!ensure() || !ctx || !bgmBus) return;
   next = ctx.currentTime + 0.03;
   bgmBus.gain.setTargetAtTime(
     musicLevel(),
@@ -540,6 +545,8 @@ export function isBgmOn() {
 }
 export function setMuted(value: boolean): void {
   muted = value;
+  if (muted) stopBgm();
+  else startBgm();
   const c = ensure();
   if (!c || !master) return;
   master.gain.setTargetAtTime(muted ? 0 : 1, c.currentTime, 0.03);
@@ -564,7 +571,7 @@ if (typeof window !== 'undefined') {
     stopBgm,
     setBgmMode,
     debugBuses,
-    state: () => ({ scene, danger, emergency, muted }),
+    state: () => ({ scene, danger, emergency, muted, scheduling: isBgmOn() }),
   };
 }
 

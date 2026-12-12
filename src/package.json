@@ -1,5 +1,6 @@
 {
   "name": "starship-repair-workspace",
+  "version": "3.0.0",
   "private": true,
   "scripts": {
     "build:shared": "pnpm --filter @starship/shared build",
@@ -9,6 +10,14 @@
     "build": "pnpm build:shared && pnpm --filter server build && pnpm --filter web build",
     "typecheck": "pnpm build:shared && pnpm --filter server typecheck && pnpm --filter web typecheck",
     "test": "pnpm build:shared && pnpm --filter server test",
-    "test:all": "pnpm typecheck && pnpm test && pnpm build"
-  }
+    "test:all": "pnpm typecheck && pnpm test && pnpm build",
+    "start": "node apps/server/dist/index.js",
+    "bench": "node scripts/measure_rooms.mjs",
+    "release:pack": "python3 scripts/package_release.py",
+    "release:check": "python3 scripts/verify_release.py"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.15.1"
 }

@@ -6,7 +6,18 @@ class VoiceCapture extends AudioWorkletProcessor {
   sum = 0;
   count = 0;
 
+  enabled = true;
+
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => {
+      this.enabled = data;
+      if (!data) this.index = this.phase = this.sum = this.count = 0;
+    };
+  }
+
   process(inputs) {
+    if (!this.enabled) return true;
     const input = inputs[0]?.[0];
     if (!input) return true;
     for (const sample of input) {

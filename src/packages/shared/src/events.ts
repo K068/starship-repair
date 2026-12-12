@@ -35,6 +35,8 @@ export const SOCKET_EVENTS = {
   ROOM_JOINED: 'room:joined',
   ROOM_LEFT: 'room:left',
   GAME_STATE_UPDATE: 'game:state_update',
+  GAME_STATE_PATCH: 'game:state_patch',
+  GAME_STATE_RESYNC: 'game:state_resync',
   GAME_SFX_TRIGGER: 'game:sfx_trigger',
   GAME_ERROR: 'game:error',
   VOICE: 'voice:signal',
@@ -141,6 +143,13 @@ export interface GameStateUpdatePayload {
   state: ClientRoomView;
 }
 
+// Deltas replace whole top-level fields. A null explicitly clears a field.
+export interface GameStatePatchPayload {
+  roomId: string;
+  baseVersion: number;
+  changes: Partial<ClientRoomView> & Pick<ClientRoomView, 'stateVersion'>;
+}
+
 export interface GameSfxTriggerPayload {
   type: SfxType;
   message?: string;
@@ -156,11 +165,13 @@ export interface GameErrorPayload {
 }
 
 export type VoicePacket = { roomId: string; peer: string } & (
-  | { kind: 'join' | 'leave' }
+  | { kind: 'join'; codec?: 'ima4' }
+  | { kind: 'leave' }
   | { kind: 'audio'; data: ArrayBuffer | Uint8Array }
 );
 
 export interface ClientToServerEvents {
+  [SOCKET_EVENTS.GAME_STATE_RESYNC]: () => void;
   [SOCKET_EVENTS.ROOM_CREATE]: (payload: RoomCreatePayload) => void;
   [SOCKET_EVENTS.ROOM_JOIN]: (payload: RoomJoinPayload) => void;
   [SOCKET_EVENTS.ROOM_TOGGLE_READY]: (payload: RoomToggleReadyPayload) => void;
@@ -190,6 +201,7 @@ export interface ClientToServerEvents {
 }
 
 export interface ServerToClientEvents {
+  [SOCKET_EVENTS.GAME_STATE_PATCH]: (payload: GameStatePatchPayload) => void;
   [SOCKET_EVENTS.ROOM_JOINED]: (payload: RoomJoinedPayload) => void;
   [SOCKET_EVENTS.ROOM_LEFT]: (payload: RoomLeftPayload) => void;
   [SOCKET_EVENTS.GAME_STATE_UPDATE]: (payload: GameStateUpdatePayload) => void;

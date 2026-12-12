@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 推送《错位视野》到 K068/starship-repair
-# 用法：在 Git Bash 里执行  bash push.sh
+# 用法：在 Git Bash 里执行  bash src/scripts/push.sh
 set -e
 cd "$(dirname "$0")"
 

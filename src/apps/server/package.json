@@ -1,6 +1,6 @@
 {
   "name": "server",
-  "version": "0.1.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +12,8 @@
     "test:p0": "tsx src/testP0.ts",
     "test:r3": "tsx src/testRound3.ts",
     "test:p3": "tsx src/testP3.ts",
-    "test": "pnpm test:p0 && pnpm sim && pnpm test:r3 && pnpm test:p3"
+    "test:v3": "tsx src/testV3.ts",
+    "test": "pnpm test:p0 && pnpm sim && pnpm test:r3 && pnpm test:p3 && pnpm test:v3"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",

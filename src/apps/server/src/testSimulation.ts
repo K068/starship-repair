@@ -105,8 +105,23 @@ async function runSimulation(): Promise<void> {
     const errors: Array<{ clientId: string; code: string; message: string }> = [];
     const roomLeftClientIds: string[] = [];
 
+    // Run a complete match with both protocol generations in the same room.
+    const patches = new Set<string>();
     for (const spec of specs) {
-      const socket: TypedClient = io(BASE_URL, { transports: ['websocket'] });
+      const compact = spec !== specs[2];
+      const socket: TypedClient = io(BASE_URL, {
+        transports: ['websocket'],
+        auth: compact ? { statePatches: 1 } : {},
+      });
+      socket.on(SOCKET_EVENTS.GAME_STATE_PATCH, ({ roomId, baseVersion, changes }) => {
+        assert.ok(compact, 'legacy seat must receive full snapshots only');
+        const prior = views.get(spec.clientId);
+        assert.ok(prior && prior.roomId === roomId && prior.stateVersion === baseVersion);
+        assert.ok(changes.stateVersion > baseVersion);
+        assert.equal('actionLogs' in changes, false);
+        views.set(spec.clientId, { ...prior, ...changes });
+        patches.add(spec.clientId);
+      });
       sfxEventsByRole.set(spec.clientId, []);
       socket.on(SOCKET_EVENTS.GAME_STATE_UPDATE, ({ state }) => {
         views.set(spec.clientId, state);
@@ -183,6 +198,15 @@ async function runSimulation(): Promise<void> {
         Array.from(views.values()).some((v) => v.activeCrises.length > 0),
       'game started and initial crisis spawned',
     );
+
+    const first = clients[0].socket;
+    let restored: ClientRoomView | undefined;
+    first.once(SOCKET_EVENTS.GAME_STATE_UPDATE, ({ state }) => { restored = state; });
+    first.emit(SOCKET_EVENTS.GAME_STATE_RESYNC);
+    const snapshot = await waitFor(() => restored, 'a requested full snapshot', 3000);
+    assert.equal(snapshot.phase, 'PLAYING');
+    assert.equal(snapshot.actionLogs.length, 0);
+    assert.equal(snapshot.selfClientId, specs[0].clientId);
 
     const byRole = (role: PlayerRole) => {
       const entry = clients.find((c) => views.get(c.clientId)?.selfRole === role);
@@ -544,6 +568,7 @@ async function runSimulation(): Promise<void> {
     assert.equal(errors.length, 0, `Unexpected socket errors: ${JSON.stringify(errors)}`);
 
     const finalView = views.get(radarClient.clientId)!;
+    assert.deepEqual(patches, new Set(specs.slice(0, 2).map((s) => s.clientId)));
     assert.ok(finalView.result !== null);
     assert.equal(finalView.result.victory, true, `Expected victory, got: ${finalView.result.reason}`);
     assert.equal(manualSawFakeDisrupt, false, 'Manual C must NOT see FAKE_MANUAL_RULE disrupt');

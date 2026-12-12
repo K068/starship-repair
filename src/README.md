@@ -1,193 +1,99 @@
-# 工程实现说明（`src/`）
+# 工程实现说明 · V3.0
 
-本文档说明《星际破船抢修队（错位视野）》的 Monorepo 工程架构、120 秒四幕剧状态机、Socket.IO 双向契约、防剧透视图裁剪、断线重连与 AI 兜底设计。
+[如何部署](../README.md) · [产品需求](../product/README.md) · [性能与测试](docs/V3.0性能与测试.md) · [语音与隐私](docs/线上开麦接入说明.md)
 
----
+项目采用 pnpm 工作区、TypeScript、React 19、Vite 6、Fastify 5 和 Socket.IO 4。一个 Node.js 进程同时提供静态页面、实时对局和房间语音。浏览器负责输入、渲染和音频播放，服务端生成本局规则并裁定每个动作。
 
-## 一、 技术栈与模块清单
+## 1. 从哪里读代码
 
-| 包 / 应用 | 路径 | 技术栈 | 核心职责 |
-| :--- | :--- | :--- | :--- |
-| `@starship/shared` | `packages/shared/` | TypeScript | 前后端唯一类型与 Socket.IO 事件契约（禁止服务端魔法字符串） |
-| `server` | `apps/server/` | Node.js 20+ + Fastify + Socket.IO | 纯内存权威房间与游戏状态机、机器人补位、本地战报、单端口静态托管 |
-| `web` | `apps/web/` | Vite 6 + React 19 + TypeScript + Tailwind CSS v4 | 3 端非对称 H5 客户端（支持多标签页联机自测与 Web Audio 提示音） |
+| 入口 | 职责 |
+|---|---|
+| [共享类型](packages/shared/src/types.ts) · [事件契约](packages/shared/src/events.ts) | 区分服务器房间、各岗位视图、动作和声音事件 |
+| [服务入口](apps/server/src/index.ts) · [静态资源](apps/server/src/staticFiles.ts) | HTTP、Socket.IO、连接生命周期、版本与缓存策略 |
+| [房间管理](apps/server/src/roomManager.ts) · [增量同步](apps/server/src/statePatch.ts) | 席位、准备、换岗、可见信息投影、逐连接差异计算 |
+| [局内引擎](apps/server/src/gameEngine.ts) · [规则生成](apps/server/src/ruleGenerator.ts) | 三档难度、四幕时间表、输入判定、盲调与干扰 |
+| [航线](apps/server/src/route.ts) · [应急与点火](apps/server/src/engineEmergency.ts) | 三段接力、加时奖励、颜色口令和全员持续按住 |
+| [电脑船员](apps/server/src/botSimulator.ts) · [战报](apps/server/src/battleReport.ts) | 空位补齐、断线代打、本局称号和总结 |
+| [应用入口](apps/web/src/App.tsx) · [网络连接](apps/web/src/net.ts) | 维护浏览器侧状态、进房与重连，按阶段切换页面 |
+| [大厅与结算](apps/web/src/screens/) · [练习](apps/web/src/Training.tsx) · [航行高光](apps/web/src/CrewHighlights.tsx) | 新手引导、难度、战绩统计和重赛 |
+| [雷达](apps/web/src/ends/RadarEnd.tsx) · [手册](apps/web/src/ends/ManualEnd.tsx) · [操作台](apps/web/src/ends/OperatorEnd.tsx) | 同一房间内的三种交互界面 |
+| [接力小游戏](apps/web/src/RelayGame.tsx) · [音效和配乐](apps/web/src/audio.ts) | 触摸、拖动、采样音效、分幕配乐和独立音量 |
+| [采集](apps/web/public/voice-capture.js) · [编解码](packages/shared/src/voiceCodec.ts) · [播放](apps/web/src/voice.ts) · [转发](apps/server/src/voice.ts) | 同房、主动加入的实时语音通路 |
 
-### 服务端核心源文件职责
-
-| 文件 | 核心职责 |
-| :--- | :--- |
-| [`index.ts`](apps/server/src/index.ts) | Fastify + Socket.IO 启动入口、`GET /health`、按角色定向 `emitSfx`、内置静态资源托管 |
-| [`roomManager.ts`](apps/server/src/roomManager.ts) | 内存 `Map` 房间管理、随机/自选/互换角色、`clientId` 断线重连、增删 AI、`buildClientView` 视图裁剪 |
-| [`ruleGenerator.ts`](apps/server/src/ruleGenerator.ts) | 每局生成 8 个随机物理控件 + 9 条 3 分舱动态规则（含 3 条条件分支）、第 2 幕洗牌、第 3 幕假手册劫持、盲调数值生成 |
-| [`gameEngine.ts`](apps/server/src/gameEngine.ts) | 500ms Tick 四幕剧状态机、双线并发故障、盲调校准、雷达去噪/稳压、手册手摇发电、连击超频、3 次同步泄压/曲速点火 |
-| [`botSimulator.ts`](apps/server/src/botSimulator.ts) | 1~2 人开黑时的 AI 机器人行为模拟（A 报特征与盲调方向、C 查分支与摇电、B 操作带 15% 喜剧失误与恢复） |
-| [`battleReport.ts`](apps/server/src/battleReport.ts) | 根据本局数据直接生成评语和称号 |
-
----
-
-## 二、 系统架构图
-
-```mermaid
-flowchart LR
-    subgraph Clients["3 端 H5 客户端 (React + Socket.IO Client)"]
-        A["A · 监控雷达员"]
-        B["B · 疯狂操作手"]
-        C["C · 残缺手册员"]
-    end
-
-    subgraph Server["Node.js 权威服务端 (Fastify + Socket.IO)"]
-        RM["RoomManager (内存 Map + buildClientView 视图裁剪)"]
-        GE["GameEngine (500ms Tick 四幕剧状态机)"]
-        RG["RuleGenerator (动态 8 控件 / 9 规则 / 盲调生成)"]
-        BOT["BotSimulator (AI 补位代理)"]
-        AI["本地战报"]
-    end
-
-
-    A <-->|"Socket.IO (差异化视图)"| RM
-    B <-->|"Socket.IO (差异化视图)"| RM
-    C <-->|"Socket.IO (差异化视图)"| RM
-    RM <--> GE
-    GE --> RG
-    GE <--> BOT
-    GE -->|"对局结束生成"| AI
-```
-
----
-
-## 三、 120 秒「四幕剧」状态机设计
-
-### 状态流转图
+## 2. 房间与对局
 
 ```mermaid
 stateDiagram-v2
-    [*] --> LOBBY: "room:create / room:join"
-    LOBBY --> LOBBY: "选角色 / 增删AI / 切换准备"
-    LOBBY --> PLAYING: "room:start_game (满3人且全员准备)"
-
-    state PLAYING {
-        [*] --> Act1_0_25s: "单步故障 (14s)"
-        Act1_0_25s --> Act2_25_60s: "25s 进入小行星带 (2步故障 + 盲调 + 捣乱)"
-        Act2_25_60s --> Act3_60_95s: "60s 进入信任危机 (假手册 + 雷达雪花 + 双并发)"
-        Act3_60_95s --> Act4_95_120s: "95s 曲速冲刺 (3步连环 + 双并发)"
-    }
-
-    PLAYING --> SYNC_RELEASE: "53s / 88s / 113s / 第4幕解完3步"
-    SYNC_RELEASE --> PLAYING: "同步泄压 #1 / #2 结算后继续"
-    PLAYING --> RESULT: "shipHealth <= 0 或 120s 超时"
-    SYNC_RELEASE --> RESULT: "终极曲速点火成功(VICTORY) / 失败(EXPLOSION)"
-    RESULT --> LOBBY: "room:rematch (强制轮岗)"
+    [*] --> LOBBY
+    LOBBY --> BRIEFING: 房主发起练习或正式开局
+    BRIEFING --> LOBBY: 练习完成、跳过或超时
+    BRIEFING --> PLAYING: 正式简报读完或到时
+    PLAYING --> RESULT: 点火成功、船体归零或计时结束
+    RESULT --> LOBBY: 换岗回大厅
+    RESULT --> BRIEFING: 全员在线时换岗快速开局
+    LOBBY --> [*]: 房间回收
+    RESULT --> [*]: 房间回收
 ```
 
-### 四幕剧节奏与机制明细
+- 房间、连接映射与定时器保存在内存中。每个房间最多三席，角色互斥。页面用 `sessionStorage` 保存本标签页的船员标识和房间号，重载时尝试恢复原座位。游戏无需注册账号。
+- 练习复用 `BRIEFING` 并带 `training` 字段，空闲岗位由练习逻辑代做。正式开局生成 8 个控件、9 条手册规则、航线和随机事件计划。标准计时 120 秒，新手 90 秒，疯狂 150 秒。
+- 正常速度下服务端每 500 毫秒推进一次，玩家操作可触发额外推送。条件规则在故障生成时锁定分支，避免读数变化导致答案中途改变。四幕是 `PLAYING` 内部的节奏变化。
+- 需要双击的按键按 450 毫秒窗口合并，超时的单击由引擎结算。点火分为输入四位密钥、持续按住两个阶段。全员按住后才开始计时，中途松手会重置。结算记录只在服务端生成一次。
+- 掉线清除按住状态。对局中约 3 秒仍未重连时临时接管，重连时取消代打的延迟动作。离线席位有 30 秒宽限，游戏和简报中暂缓回收。最后一名真人退出时释放房间和相关定时器。
 
-| 幕次 | 时间段 | 故障与玩法机制 | 捣乱事件与特殊互动 | 幕末高潮 |
-| :--- | :--- | :--- | :--- | :--- |
-| **第 1 幕 · 点火磨合** | `0s – 25s` | 1 步单发故障（限时 `14s`，超时 `-20` 血） | 错按 `-25` 电力、`-5` 血；电力 `< 30` 触发 C 黑屏 3s（可手摇发电提前恢复） | 平滑切入第 2 幕 |
-| **第 2 幕 · 小行星带** | `25s – 60s` | 2 步故障（含条件分支，限时 `16s`）；`40s` 触发**双人盲调校准** | `33s` 随机触发 AI 捣乱：`SHUFFLE_PANEL`（洗牌）/`DOUBLE_POWER_COST`（耗电翻倍）/`RADAR_GLITCH`（雷达雪花） | `53s` **同步泄压 #1**（7s 窗口全员同按 `1.5s`，超时 `-20` 血） |
-| **第 3 幕 · 信任危机** | `60s – 95s` | 2 步复合故障；`72s` 起开放**最多 2 个故障并发**；`76s` 触发第 2 次盲调 | `62s` 暗中篡改 1 条手册（**仅 A 收到绝密警报，C/B 不知情**）；`68s` 必出雷达雪花 | `88s` **同步泄压 #2**（7s 窗口全员同按 `1.5s`，超时 `-25` 血） |
-| **第 4 幕 · 曲速跃迁** | `95s – 120s` | 3 步极限连环抢修（限时 `18s`，超时 `-25` 血）+ 双并发压力 | 连击每满 3 次触发**超频（Overclock）**：`+8` 血、`+15` 电力、同步按住时间 `-0.2s`（最低 `1.0s`） | 解完第 4 幕 3 步或 `113s` 进入**终极曲速点火**（同按 `2.0s` 胜利） |
-
----
-
-## 四、 Socket.IO 交互时序与事件契约
-
-### 典型对局交互时序
+## 3. 三屏同步与信息边界
 
 ```mermaid
 sequenceDiagram
-    participant A as "雷达员 A"
-    participant B as "操作手 B"
-    participant C as "手册员 C"
-    participant S as "Server (RoomManager + GameEngine)"
-
-    A->>S: "room:create (preferredRole?)"
-    S-->>A: "room:joined + game:state_update"
-    B->>S: "room:join + room:select_role"
-    C->>S: "room:join + room:toggle_ready"
-    A->>S: "room:start_game"
-    S-->>A: "game:state_update (仅含 activeCrises, 无 ruleNumber)"
-    S-->>B: "game:state_update (仅含 8 个 panelControls)"
-    S-->>C: "game:state_update (仅含 9 条 manualRules)"
-
-    loop "500ms Tick 抢修循环"
-        A-->>C: "口述：分舱 + 图标 + 波纹颜色 + 仪表"
-        C-->>B: "口述：查表结果（含条件分支反问）"
-        B->>S: "game:operate_control (controlId, actionType)"
-        S-->>A: "game:state_update + game:sfx_trigger"
-        S-->>B: "game:state_update + game:sfx_trigger"
-        S-->>C: "game:state_update + game:sfx_trigger"
+    participant P as 浏览器
+    participant S as 房间服务
+    participant G as 游戏引擎
+    P->>S: room:create 或 room:join
+    S-->>P: room:joined 和当前岗位完整视图
+    P->>S: game:operate_control 等输入
+    S->>G: 核对座位、阶段与操作
+    G-->>S: 更新房间并通知广播
+    S->>S: 按岗位投影，再与本连接上次视图比较
+    S-->>P: game:state_patch
+    opt 版本不连续
+        P->>S: game:state_resync
+        S-->>P: game:state_update
     end
-
-    Note over S: "53s / 88s / 终极点火触发 SYNC_RELEASE"
-    A->>S: "game:sync_hold_start"
-    B->>S: "game:sync_hold_start"
-    C->>S: "game:sync_hold_start"
-    S-->>A: "game:state_update (RESULT) -> 同步生成本地战报"
+    S-->>P: 结算完整视图和本局战报
 ```
 
-### 全量事件契约（定义于 [`events.ts`](packages/shared/src/events.ts)）
+**先按岗位筛选，再计算变化。** 雷达得到当前故障与压力仪表，手册得到本局印刷条目，操作手得到按位置排序的面板。只有轮到的岗位能看到当前接力的输入和输出。口令传达前仅持有者可见，传达后输入者才收到颜色列表。
 
-| 方向 | 事件常量 | 核心 Payload | 说明 |
-| :--- | :--- | :--- | :--- |
-| C → S | `room:create` | `{ clientId, playerName, preferredRole? }` | 建房；未传角色时随机分配 |
-| C → S | `room:join` | `{ roomId, clientId, playerName, preferredRole? }` | 加房或同 `clientId` 无缝断线重连 |
-| C → S | `room:select_role` | `{ roomId, clientId, role: PlayerRole \| 'random' }` | 大厅内自由切换角色，或与 AI 机器人互换 |
-| C → S | `room:toggle_ready` | `{ roomId, clientId }` | 切换大厅准备状态 |
-| C → S | `room:add_bot` / `room:remove_bot` | `{ roomId, clientId }` | 房主在大厅增删 AI 机器人补位 |
-| C → S | `room:start_game` | `{ roomId, clientId }` | 房主在满 3 人且全员准备后开局 |
-| C → S | `room:rematch` | `{ roomId, clientId, rotateRoles? }` | 结算后一键重开并强制轮岗 |
-| C → S | `game:operate_control` | `{ roomId, clientId, controlId, actionType }` | B 端操作 8 个物理控件（匹配最早超时优先级故障） |
-| C → S | `game:radar_denoise` | `{ roomId, clientId }` | A 端点击消除雷达雪花干扰（`-25/次`） |
-| C → S | `game:radar_stabilize` | `{ roomId, clientId }` | A 端释放紧急稳压（耗电 `20%`，冷却 `15s`，全故障 `+4s`） |
-| C → S | `game:manual_crank` | `{ roomId, clientId }` | C 端停电黑屏时手摇发电（`-600ms` 黑屏，`+4%` 电力） |
-| C → S | `game:calibrate_adjust` | `{ roomId, clientId, delta }` | B 端盲调曲速压力数值（`[-15, 15]`） |
-| C → S | `game:sync_hold_start` / `end` | `{ roomId, clientId }` | 同步泄压与终极曲速点火长按状态 |
-| S → C | `room:joined` | `{ roomId, playerId }` | 确认进房/重连成功 |
-| S → C | `game:state_update` | `{ state: ClientRoomView }` | 服务端按角色裁剪后的实时状态视图 |
-| S → C | `game:sfx_trigger` | `{ type, message? }` | 音效、手机震动及机器人/密报弹幕提示 |
-| S → C | `game:error` | `{ code, message }` | 业务校验错误码与可读提示 |
+V3 浏览器在握手时声明 `statePatches: 1`。服务端按连接保存独立基线，在简报和对局内发送变化的顶层字段。数组整体替换，空值用 `null` 明确清除。房间、身份、岗位或阶段变化时发送完整视图。老客户端继续收取完整快照。新版只在结算时接收历史日志，避免整局重复传输。
 
----
+浏览器按到达顺序合并每个版本，同一动画帧内可合并多次绘制。若 `baseVersion` 与本地版本不一致，请求一次完整视图并等同步恢复。纯时钟更新按岗位和当前计时需求决定是否重绘。连接超时提示由独立计时器触发。
 
-## 五、 关键架构决策说明
+## 4. 静态文件和音频
 
-### 1. 网络层防剧透视图裁剪（`buildClientView`）
+- Vite 为入口、样式、字体和音效采样生成含内容指纹的文件名。二维码编码模块按需加载。[构建脚本](apps/web/scripts/compress.mjs)预生成 Brotli 与 gzip 文件，仅保留更小的版本。
+- 服务进程启动时读入本次构建。带指纹资源缓存一年，HTML 与语音采集脚本需要重新验证，支持 ETag 与 304。替换构建后必须重启进程。
+- Web Audio 分开控制配乐与音效。配乐随幕次、低船体、点火和胜负切换。页面隐藏、全局静音或配乐音量归零时停止调度。房间语音有独立控制和播放队列。
+- 语音帧通过现有连接转发，只有显式加入的同房船员可以收发。音频不进房间快照、日志或结算。具体参数与兼容规则见[语音说明](docs/线上开麦接入说明.md)。
 
-所有防偷看隔离都在服务端推送前完成，客户端收到的 JSON 中**不存在不属于自己视野的字段**：
+## 5. 开发、测试与打包
 
-| 字段 | 雷达员 A | 操作手 B | 手册员 C |
-| :--- | :--- | :--- | :--- |
-| `activeCrises`（故障列表与盲调真值） | ✅ 可见（**无 `ruleNumber`**） | ❌ 空数组 | ❌ 空数组 |
-| `panelControls`（8 个实体开关） | ❌ 空数组 | ✅ 可见（按 `position` 排序） | ❌ 空数组 |
-| `operatorCalibration`（盲调进度/是否入区） | ❌ `null` | ✅ 可见（**无目标值与指针值**） | ❌ `null` |
-| `manualRules`（9 条分舱规则） | ❌ 空数组 | ❌ 空数组 | ✅ 可见（第 3 幕假规则无 `isCorrupted` 标记） |
-| `radarAlerts`（第 3 幕绝密警报） | ✅ 可见 | ❌ 空数组 | ❌ 空数组 |
-| `activeDisrupt`（当类型为 `FAKE_MANUAL_RULE`） | ✅ 可见 | ❌ `null`（防剧透） | ❌ `null`（防剧透） |
+以下命令从本目录执行，使用 Node.js 22+ 和 pnpm 10.15.1。
 
-### 2. 基于 `clientId` 的无缝断线重连
-
-- 每个浏览器标签页通过 `sessionStorage` 维护独立的 `clientId`。
-- 玩家断线时，[`RoomManager.handleDisconnect`](apps/server/src/roomManager.ts) 仅标记 `isConnected = false` 并清空 `socketId`，保留角色、对局统计与房间席位；刷新重连携带相同 `clientId` 发送 `room:join` 即可原位恢复视野与操作权限。
-
-### 3. 本地战报与实时语音
-
-游戏引擎在结算时同步生成战报。语音通过现有 Socket.IO 连接按房间转发，默认关闭。详见[语音接入说明](../docs/线上开麦接入说明.md)。
-
----
-
-## 六、 本地构建与验证
-
-```bash
-# 全量类型检查
-pnpm typecheck
-
-# 编译 shared + server + web
-pnpm build
-
-# 自动化端到端全玩法模拟（3 真人客户端，12x 倍速）
-pnpm --filter server sim
-
-# 角色随机/切换 + AI 机器人补位 + 本地战报测试
-pnpm --filter server test:r3
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
 ```
+
+开发前端使用 5173，默认代理到 3001。结束开发进程后，可按下表验证生产构建。
+
+| 命令 | 检查内容 |
+|---|---|
+| `pnpm typecheck` | 编译共享类型并检查服务端、前端 |
+| `pnpm test:all` | 类型检查、五组服务端测试、生产构建。测试使用本机 3102 和 3103 端口 |
+| `pnpm start` | 运行已构建的前后端，默认 3001 |
+| `pnpm bench` | 在临时端口启动测试进程，默认并行 24 个三人房间 |
+| `pnpm release:pack` | 用 Python 3 和 pnpm 生成跨平台 ZIP 与 SHA-256，输出在仓库根目录的 `dist/release/` |
+| `pnpm release:check` | 校验 ZIP，在中文路径解压、启动、检查版本和静态资源，再关闭进程 |
+| `pnpm release:check --chromium /usr/bin/chromium` | 在上述验证基础上，运行浏览器和模拟麦克风测试 |
+
+浏览器测试额外需要 Python 3.10+、Python Playwright 与 Chromium。按本机路径替换 `/usr/bin/chromium`。详细命令与测量边界见[验证报告](docs/V3.0性能与测试.md)。早期原型与历史路演资料在[归档目录](archive/README.md)。

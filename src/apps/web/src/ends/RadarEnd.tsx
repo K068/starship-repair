@@ -95,10 +95,11 @@ export function RadarEnd({
             <div className="bar">
               <i
                 className={left < 4 ? 'low' : ''}
-                style={{ width: `${Math.max(0, Math.min(100, (left / 18) * 100))}%` }}
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, left / 18))})` }}
               />
             </div>
             <CrisisActions
+              key={crisis.crisisId}
               crisis={crisis}
               inGame={inGame}
               noisy={noisy}

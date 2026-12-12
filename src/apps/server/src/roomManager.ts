@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   ALL_ROLES,
   GAME_DURATION_SEC,
@@ -181,7 +182,7 @@ export class RoomManager {
     playerName: string,
     socketId: string,
     preferredRole?: PlayerRole,
-  ): { room: RoomState; player: Player; reconnected: boolean } {
+  ): { room: RoomState; player: Player; reconnected: boolean; replacedSocketId?: string } {
     const normalizedRoomId = roomId.trim().toUpperCase();
     const normalizedClientId = this.normalizeClientId(clientId);
     const room = this.rooms.get(normalizedRoomId);
@@ -191,9 +192,8 @@ export class RoomManager {
 
     const existing = room.players.find((player) => player.clientId === normalizedClientId);
     if (existing) {
-      if (existing.socketId && existing.socketId !== socketId) {
-        this.socketToPlayer.delete(existing.socketId);
-      }
+      const replacedSocketId = existing.socketId && existing.socketId !== socketId ? existing.socketId : undefined;
+      if (replacedSocketId) this.socketToPlayer.delete(replacedSocketId);
       existing.socketId = socketId;
       existing.isConnected = true;
       this.bumpStateVersion(room);
@@ -202,7 +202,7 @@ export class RoomManager {
       }
       room.updatedAt = Date.now();
       this.socketToPlayer.set(socketId, { roomId: normalizedRoomId, clientId: normalizedClientId });
-      return { room, player: existing, reconnected: true };
+      return { room, player: existing, reconnected: true, replacedSocketId };
     }
 
     if (room.phase !== 'LOBBY') {
@@ -498,11 +498,53 @@ export class RoomManager {
     room.updatedAt = Date.now();
   }
 
+  // Never reuse mutable room objects as a delta baseline. All seats see the same
+  // public roster, so we can snapshot and compare it once per broadcast.
+  private readonly rosters = new WeakMap<RoomState, ClientRoomView['players']>();
+
+  projectPlayers(room: RoomState) {
+    const players = room.players.map(
+      ({ socketId: _socketId, ...player }) => ({ ...player, stats: { ...player.stats } }),
+    );
+    const previous = this.rosters.get(room);
+    if (previous && isDeepStrictEqual(previous, players)) return previous;
+    this.rosters.set(room, players);
+    return players;
+  }
+
+  // A match generates a fixed book. Tampering replaces a step list and a radar
+  // correction temporarily changes which list C should see. Never cache live fault data.
+  private readonly books = new WeakMap<RoomState['manualRules'], ClientManualRule[]>();
+
+  private projectManual(room: RoomState) {
+    const visible = (rule: RoomState['manualRules'][number]) =>
+      rule.isCorrupted && rule.corruptedSteps &&
+      !room.activeCrises.some((c) => c.ruleId === rule.ruleId && c.corrected)
+        ? rule.corruptedSteps : rule.steps;
+    const previous = this.books.get(room.manualRules);
+    if (previous && previous.length === room.manualRules.length &&
+        room.manualRules.every((rule, i) => previous[i].steps === visible(rule))) return previous;
+
+    const book = room.manualRules.map((rule) => ({
+      ruleId: rule.ruleId,
+      ruleNumber: rule.ruleNumber,
+      category: rule.category,
+      title: rule.title,
+      visualCue: rule.visualCue,
+      steps: visible(rule),
+      condition: rule.condition,
+    }));
+    this.books.set(room.manualRules, book);
+    return book;
+  }
+
   buildClientView(
     room: RoomState,
     viewerClientId: string,
     now = Date.now(),
     serverTimeScale = 1,
+    includeLiveLogs = true,
+    clientPlayers = this.projectPlayers(room),
   ): ClientRoomView {
     const viewer = room.players.find((player) => player.clientId === viewerClientId);
     if (!viewer) {
@@ -516,33 +558,7 @@ export class RoomManager {
             .sort((a, b) => a.position - b.position)
         : [];
 
-    const manualRules: ClientManualRule[] =
-      viewer.role === 'manual'
-        ? room.manualRules.map((rule) => {
-            // A correction flips the printed line back to its true first step.
-            // C is not told that it changed; only the live radar sees that.
-            const corrected = room.activeCrises.some(
-              (crisis) => crisis.ruleId === rule.ruleId && crisis.corrected,
-            );
-            return {
-              ruleId: rule.ruleId,
-              ruleNumber: rule.ruleNumber,
-              category: rule.category,
-              title: rule.title,
-              visualCue: rule.visualCue,
-              steps:
-                rule.isCorrupted && rule.corruptedSteps && !corrected
-                  ? [...rule.corruptedSteps]
-                  : [...rule.steps],
-              condition: rule.condition
-                ? {
-                    ...rule.condition,
-                    altSteps: [...rule.condition.altSteps],
-                  }
-                : undefined,
-            };
-          })
-        : [];
+    const manualRules = viewer.role === 'manual' ? this.projectManual(room) : [];
 
     const earliestCrisis = room.activeCrises.length
       ? room.activeCrises.reduce((earliest, crisis) =>
@@ -615,7 +631,7 @@ export class RoomManager {
     const actionLogs: ActionLog[] =
       room.phase === 'RESULT'
         ? room.actionLogs.map((log) => ({ ...log }))
-        : room.actionLogs
+        : !includeLiveLogs ? [] : room.actionLogs
             .filter((log) => {
               const isFakeManualLog =
                 log.type === 'DISRUPT_TRIGGERED' &&
@@ -652,16 +668,14 @@ export class RoomManager {
               };
             });
 
-    const clientPlayers = room.players.map(
-      ({ socketId: _socketId, ...player }) => ({ ...player, stats: { ...player.stats } }),
-    );
-
     return {
       roomId: room.roomId,
       selfClientId: viewer.clientId,
       selfRole: viewer.role,
       phase: room.phase,
-      difficulty: room.difficulty, training: room.training, winStreak: room.winStreak,
+      difficulty: room.difficulty,
+      training: room.training ? { ...room.training, holding: [...room.training.holding] } : null,
+      winStreak: room.winStreak,
       act: room.act,
       elapsedSec: room.elapsedSec,
       remainingSec: room.remainingSec,

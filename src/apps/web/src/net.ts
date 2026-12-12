@@ -20,6 +20,7 @@ export function getSocket(): TypedSocket {
     }
     socket = io({
       autoConnect: true,
+      auth: { statePatches: 1 },
       transports: ['websocket', 'polling'],
       ...(share ? { query: { sharecode: share } } : {}),
     });

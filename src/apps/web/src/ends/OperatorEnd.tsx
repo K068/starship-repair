@@ -1,7 +1,7 @@
 import '../styles/hardware.css';
-import { useState, type CSSProperties } from 'react';
+import { memo, useMemo, useState, type CSSProperties } from 'react';
 import { DIFFICULTIES } from '@starship/shared';
-import type { ClientRoomView, ControlColor, ControlItem, ControlType } from '@starship/shared';
+import type { ClientRoomView, ControlColor, ControlItem } from '@starship/shared';
 import { EmergencyPanel } from '../ui.tsx';
 import { COLOR_LABEL, COLOR_HEX, remainSec } from '../meta.ts';
 import { playLocal } from '../audio.ts';
@@ -42,13 +42,12 @@ export function OperatorEnd({
   const feedback = view.lastOperationFeedback;
   const feedbackFresh = feedback !== null && view.serverNow - feedback.at <= 1000;
   const doubleCost = view.activeDisrupt?.type === 'DOUBLE_POWER_COST';
-  const controlsOf = (controlType: ControlType) =>
-    view.panelControls
-      .filter((control) => control.controlType === controlType)
-      .sort((a, b) => a.position - b.position);
-  const buttons = controlsOf('button');
-  const toggles = controlsOf('toggle');
-  const valves = controlsOf('valve');
+  // The server already orders controls by panel position.
+  const { buttons, toggles, valves } = useMemo(() => ({
+    buttons: view.panelControls.filter(c => c.controlType === 'button'),
+    toggles: view.panelControls.filter(c => c.controlType === 'toggle'),
+    valves: view.panelControls.filter(c => c.controlType === 'valve'),
+  }), [view.panelControls]);
   const overclock = Math.max(0, Math.min(3, view.overclockLevel));
   const hullPct = Math.max(0, Math.min(100, view.shipHealth));
 
@@ -76,7 +75,7 @@ export function OperatorEnd({
             {cal.inZone ? '✅ 已在目标区间，保持' : '未在目标区间，听 A 指挥'}
           </div>
           <div className="bar green">
-            <i style={{ width: `${Math.max(0, Math.min(100, cal.progress * 100))}%` }} />
+            <i style={{ transform: `scaleX(${Math.max(0, Math.min(1, cal.progress))})` }} />
           </div>
           <div className="row" style={{ gap: 8, marginTop: 9 }}>
             <button
@@ -177,7 +176,7 @@ export function OperatorEnd({
 }
 
 /** One physical control: a dark seat, a thick key, one part on its face. */
-export function ControlCard({
+export const ControlCard = memo(function ControlCard({
   control,
   area,
   seat,
@@ -218,7 +217,7 @@ export function ControlCard({
       ) : null}
     </div>
   );
-}
+});
 
 /** A solid key. Every press is a tap; two quick presses read as a double tap. */
 function ButtonKey({

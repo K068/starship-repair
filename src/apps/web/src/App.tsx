@@ -1,5 +1,5 @@
 import { RoutePanel } from './Route.tsx';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BLACKOUT_POWER_THRESHOLD,
   DIFFICULTIES,
@@ -90,6 +90,14 @@ function getOrCreateClientId(): string {
   return generated;
 }
 
+function sameVisibleState(before: ClientRoomView, after: ClientRoomView) {
+  for (const field of Object.keys(after) as (keyof ClientRoomView)[]) {
+    if (field === 'stateVersion' || field === 'serverNow' || field === 'serverSentAt') continue;
+    if (before[field] !== after[field]) return false;
+  }
+  return true;
+}
+
 export default function App() {
   const [clientId] = useState<string>(() => getOrCreateClientId());
   const [playerName] = useState<string>(
@@ -98,9 +106,7 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [joined, setJoined] = useState(false);
   const [view, setView] = useState<ClientRoomView | null>(null);
-  /** Wall-clock arrival of the last authoritative state; used to spot a stalled link. */
-  const stateReceivedAtRef = useRef(Date.now());
-  const [nowTick, setNowTick] = useState(Date.now());
+  const [stale, setStale] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [shake, setShake] = useState<'' | 'shake' | 'shake2'>('');
   const [autoJoinRoomId, setAutoJoinRoomId] = useState<string>(() => roomIdFromURL());
@@ -145,6 +151,22 @@ export default function App() {
     socketRef.current = socket;
 
     let awaitingRoom = false;
+    let latest: ClientRoomView | null = null;
+    let resyncing = false;
+    let heartbeat: number | undefined;
+    let stalled = false;
+    function markStale(value: boolean) {
+      if (value !== stalled) {
+        stalled = value;
+        setStale(value);
+      }
+    }
+    function clearState() {
+      latest = pending = null;
+      resyncing = false;
+      window.clearTimeout(heartbeat);
+      markStale(false);
+    }
     socket.on('connect', () => {
       awaitingRoom = true;
       setConnected(true);
@@ -191,7 +213,7 @@ export default function App() {
     });
 
     socket.on('disconnect', () => {
-      pending = null;
+      clearState();
       setConnected(false);
       setJoined(false);
       // 断线后语音频道也要退，否则重连回来会挂着旧房间的音频
@@ -199,6 +221,7 @@ export default function App() {
     });
 
     socket.on(SOCKET_EVENTS.ROOM_JOINED, ({ roomId }) => {
+      clearState();
       sessionStorage.setItem(STORAGE_ROOM_ID, roomId);
       setErrorMsg(null);
       awaitingRoom = false;
@@ -206,37 +229,49 @@ export default function App() {
       setJoined(true);
     });
 
-
-    // 服务端每 100ms 推一次全量状态。直接 setView 会让整棵组件树每秒重渲染 10 次，
-    // 手机上就是持续掉帧。这里做两层削峰：
-    //   1. 同一帧内的多次推送合并成一次（rAF）；
-    //   2. 内容没变就不 setState（倒计时/压力值每个 tick 都在变，这条只在静止时生效）。
+    // Apply every patch in network order, even when several arrive in one animation frame.
+    // Only presentation is coalesced. Reconnects and role changes begin with a fresh snapshot.
     let pending: ClientRoomView | null = null;
     let rafId: number | null = null;
     const flushState = () => {
       rafId = null;
-      const next = pending;
+      if (pending) setView(pending);
       pending = null;
-      if (!next) return;
-      // Our state carries a fresh clock sample on every push, so compare the
-      // version plus the simulated time instead of serialising the whole object.
-      setView((prev) =>
-        prev && prev.stateVersion === next.stateVersion && prev.serverNow === next.serverNow
-          ? prev
-          : next,
-      );
+    };
+    const accept = (state: ClientRoomView) => {
+      const previous = latest;
+      latest = state;
+      window.clearTimeout(heartbeat);
+      markStale(false);
+      if (state.phase === 'PLAYING' || state.phase === 'BRIEFING') {
+        const staleMs = STATE_STALE_MS + STATE_BROADCAST_INTERVAL_MS / Math.max(1, state.serverTimeScale);
+        heartbeat = window.setTimeout(() => markStale(true), staleMs);
+      }
+      // Clock-only heartbeat. Some screens display tenths, while others display whole seconds.
+      if (previous && state.phase === 'PLAYING' && state.selfRole !== 'radar' &&
+          !state.emergency && !state.operatorCalibration && !state.lastOperationFeedback &&
+          !state.isManualBlackout && sameVisibleState(previous, state)) return;
+      pending = state;
+      if (document.hidden) {
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        flushState();
+      } else if (rafId === null) {
+        rafId = requestAnimationFrame(flushState);
+      }
     };
     socket.on(SOCKET_EVENTS.GAME_STATE_UPDATE, ({ state }) => {
-      if (state.roomId !== sessionStorage.getItem(STORAGE_ROOM_ID)) return;
-      pending = state;
-      stateReceivedAtRef.current = Date.now();
-      // Backgrounded tabs pause requestAnimationFrame; on a phone whose screen
-      // locked mid-match that would freeze the whole board. Apply pushes direct.
-      if (document.visibilityState === 'hidden') {
-        flushState();
+      if (state.roomId !== sessionStorage.getItem(STORAGE_ROOM_ID) || state.selfClientId !== clientId) return;
+      resyncing = false;
+      accept(state);
+    });
+    socket.on(SOCKET_EVENTS.GAME_STATE_PATCH, ({ roomId, baseVersion, changes }) => {
+      if (resyncing || roomId !== sessionStorage.getItem(STORAGE_ROOM_ID)) return;
+      if (!latest || latest.roomId !== roomId || latest.stateVersion !== baseVersion) {
+        resyncing = true;
+        socket.emit(SOCKET_EVENTS.GAME_STATE_RESYNC);
         return;
       }
-      if (rafId === null) rafId = requestAnimationFrame(flushState);
+      accept({ ...latest, ...changes });
     });
 
     // 音效只保留船体真的出事的反馈（操作失误 / 断电 / 爆炸 / 胜利）。
@@ -249,7 +284,7 @@ export default function App() {
 
     socket.on(SOCKET_EVENTS.ROOM_LEFT, ({ roomId }) => {
       if (roomId !== sessionStorage.getItem(STORAGE_ROOM_ID)) return;
-      pending = null;
+      clearState();
       leavingRef.current = false;
       sessionStorage.removeItem(STORAGE_ROOM_ID);
       setView(null);
@@ -269,7 +304,7 @@ export default function App() {
       leavingRef.current = false;
       pendingJoinRef.current = null;
       if (awaitingRoom || !sessionStorage.getItem(STORAGE_ROOM_ID)) {
-        pending = null;
+        clearState();
         setView(null);
         sessionStorage.removeItem(STORAGE_ROOM_ID);
         autoCreatedRef.current = true;
@@ -283,7 +318,9 @@ export default function App() {
       socket.off('connect');
       socket.off('disconnect');
       socket.off(SOCKET_EVENTS.ROOM_JOINED);
+      window.clearTimeout(heartbeat);
       socket.off(SOCKET_EVENTS.GAME_STATE_UPDATE);
+      socket.off(SOCKET_EVENTS.GAME_STATE_PATCH);
       socket.off(SOCKET_EVENTS.GAME_SFX_TRIGGER);
       socket.off(SOCKET_EVENTS.GAME_ERROR);
       void leaveVoice();
@@ -298,10 +335,10 @@ export default function App() {
 
   /* Socket.IO 的 emit 是重载签名，泛型转发会掉类型；这里统一收口成宽松签名 */
   type EmitFn = (event: keyof ClientToServerEvents, payload: unknown) => void;
-  const emit: EmitFn = (event, payload) => {
-    (socketRef.current?.emit as unknown as EmitFn | undefined)?.(event, payload);
-  };
-
+  const emit = useCallback<EmitFn>((event, payload) => {
+    const socket = socketRef.current;
+    if (socket?.connected) (socket.emit as unknown as EmitFn)(event, payload);
+  }, []);
 
   const voiceRoom = connected && joined && !showPortal ? view?.roomId : undefined;
   useEffect(() => {
@@ -362,12 +399,12 @@ export default function App() {
   const exitToPortal = () => leaveRoom();
 
   /* ── 对局操作：服务端按当前连接校验身份，payload 里的 clientId 只用于核对 ── */
-  const send = (event: keyof ClientToServerEvents, payload: Record<string, unknown>) => {
-    if (!view) return;
-    emit(event, { roomId: view.roomId, clientId, ...payload });
-  };
-  const operate = (controlId: string, actionType: string) =>
-    send(SOCKET_EVENTS.GAME_OPERATE_CONTROL, { controlId, actionType });
+  const roomId = view?.roomId;
+  const send = useCallback((event: keyof ClientToServerEvents, payload: Record<string, unknown>) => {
+    if (roomId) emit(event, { roomId, clientId, ...payload });
+  }, [roomId, clientId, emit]);
+  const operate = useCallback((controlId: string, actionType: string) =>
+    send(SOCKET_EVENTS.GAME_OPERATE_CONTROL, { controlId, actionType }), [send]);
   const denoise = () => { playLocal('purge'); send(SOCKET_EVENTS.GAME_RADAR_DENOISE, {}); };
   const stabilize = () => { playLocal('power'); send(SOCKET_EVENTS.GAME_RADAR_STABILIZE, {}); };
   const crank = () => { playLocal('ratchet'); send(SOCKET_EVENTS.GAME_MANUAL_CRANK, {}); };
@@ -396,16 +433,6 @@ export default function App() {
   /* ── 外壳状态 ── */
   const playing =
     !view?.training && (view?.phase === 'PLAYING' || view?.phase === 'BRIEFING');
-  // In play the server pushes state every 500ms (simulated). Longer silence means a bad link.
-  const staleMs =
-    STATE_STALE_MS + STATE_BROADCAST_INTERVAL_MS / Math.max(1, view?.serverTimeScale ?? 1);
-  const stale = playing && nowTick - stateReceivedAtRef.current > staleMs;
-
-  useEffect(() => {
-    if (!playing) return;
-    const timer = window.setInterval(() => setNowTick(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [playing]);
 
   const hullTag = useRef<HTMLSpanElement>(null);
   const lastHull = useRef<number | undefined>(undefined);
@@ -458,7 +485,7 @@ export default function App() {
                 <span className="tag red">{view.activeDisrupt.label}</span>
               )}
               {!connected && <span className="tag red">正在重连</span>}
-              {stale && connected && <span className="tag red">连接不稳定</span>}
+              {playing && stale && connected && <span className="tag red">连接不稳定</span>}
             </>
           }
         />

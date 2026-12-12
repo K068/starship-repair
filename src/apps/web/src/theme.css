@@ -1,5 +1,5 @@
 /* ============================================================
-   错位视野 · 外壳设计语言（移植自 demo/index.html）
+   错位视野 · 外壳设计语言（移植自 src/archive/demo/index.html）
    三端共用一套外壳参数：描边 2.5px / 圆角 22·14px / 下沉阴影 5px
    内胆各自独立。
    ============================================================ */
@@ -399,7 +399,8 @@ body {
 .bar > i {
   display: block;
   height: 100%;
-  transition: width 260ms cubic-bezier(0.3, 1.2, 0.5, 1);
+  transform-origin: left center;
+  transition: transform 260ms cubic-bezier(0.3, 1.2, 0.5, 1);
 }
 .bar.red > i { background: var(--red); }
 .bar.yellow > i { background: var(--yellow); }
@@ -611,7 +612,7 @@ body {
   display: block;
   height: 100%;
   background: var(--yellow);
-  transition: width 260ms ease;
+  transition: transform 260ms ease;
 }
 .sign .bar i.low { background: var(--red); }
 

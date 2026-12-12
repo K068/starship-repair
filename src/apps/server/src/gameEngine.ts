@@ -1031,6 +1031,8 @@ export class GameEngine {
     runtime.simNow += TICK_SIM_MS;
 
     this.settlePendingTap(room, runtime);
+    // Judging the last tap can already have ended this match.
+    if (room.result) return;
 
     const briefingRemainingMs =
       room.briefingEndsAt === null ? 0 : room.briefingEndsAt - runtime.simNow;

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import { IN_WECHAT, ScanHost, joinURL, initScanHost } from './scan.ts';
 
 interface RoomQRProps {
@@ -25,12 +24,17 @@ export function RoomQR({ roomId, size = 168 }: RoomQRProps) {
     if (!canvas || !url) return;
     let cancelled = false;
 
-    QRCode.toCanvas(canvas, url, {
-      width: size,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-      color: { dark: '#0b0b0d', light: '#ffffff' },
-    })
+    // Direct invitees don't need the QR encoder until they open the sharing panel.
+    import('qrcode')
+      .then(({ default: QRCode }) => {
+        if (cancelled) return;
+        return QRCode.toCanvas(canvas, url, {
+          width: size,
+          margin: 2,
+          errorCorrectionLevel: 'M',
+          color: { dark: '#0b0b0d', light: '#ffffff' },
+        });
+      })
       .then(() => {
         if (!cancelled) setFailed(false);
       })
@@ -65,9 +69,7 @@ export function RoomQR({ roomId, size = 168 }: RoomQRProps) {
         <div className="qrurl">{url}</div>
       </div>
       {IN_WECHAT && (
-        <div className="qrnote">
-          微信内打不开局域网地址。请点右上角「⋯」→「在浏览器打开」后扫码。
-        </div>
+        <div className="qrnote">微信内打不开局域网地址。请点右上角「⋯」→「在浏览器打开」后扫码。</div>
       )}
     </div>
   );

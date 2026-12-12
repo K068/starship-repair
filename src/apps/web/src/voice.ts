@@ -1,4 +1,5 @@
-import { SOCKET_EVENTS, type VoicePacket } from '@starship/shared';
+import { withShare } from './scan.ts';
+import { SOCKET_EVENTS, VOICE_SAMPLES, encodeVoice, decodeVoice, type VoicePacket } from '@starship/shared';
 import type { TypedSocket } from './net.ts';
 
 export type VoiceState = 'idle' | 'ready' | 'loading' | 'speaking' | 'muted' | 'unsupported';
@@ -26,7 +27,9 @@ function update(next: Partial<VoiceStatus>) {
 // Each speaker has a short, independent playout queue. Drop late packets instead
 // of falling behind gameplay when the browser pauses or the network stalls.
 class Call {
-  private peers = new Map<string, { next: number; gain: GainNode }>();
+  private peers = new Map<string, { next: number; gain: GainNode; compressed: boolean }>();
+  private capture?: AudioWorkletNode;
+  private compressed = false;
   private stream?: MediaStream;
   private context?: AudioContext;
   private sequence = 0;
@@ -49,6 +52,11 @@ class Call {
     });
   }
 
+  private updateCapture() {
+    this.compressed = [...this.peers.values()].every((p) => p.compressed);
+    this.capture?.port.postMessage(this.peers.size > 0 && !!this.stream?.getAudioTracks()[0]?.enabled);
+  }
+
   private receive = (packet: VoicePacket) => {
     const ctx = this.context;
     if (!ctx || !this.stream || packet.roomId !== this.roomId) return;
@@ -58,24 +66,19 @@ class Call {
       const gain = ctx.createGain();
       gain.gain.value = 0.8;
       gain.connect(ctx.destination);
-      this.peers.set(packet.peer, { next: 0, gain });
+      this.peers.set(packet.peer, { next: 0, gain, compressed: packet.codec === 'ima4' });
+      this.updateCapture();
       update({ peers: this.peers.size, reason: undefined });
     } else if (packet.kind === 'leave') {
       peer?.gain.disconnect();
       this.peers.delete(packet.peer);
-      update({ peers: this.peers.size });
+      this.updateCapture();
+      update({ peers: this.peers.size, reason: this.peers.size ? undefined : '等待队友加入语音' });
     } else if (packet.kind === 'audio' && peer && ctx.state === 'running') {
       const now = ctx.currentTime;
-      if (
-        peer.next > now + 0.16 ||
-        !(packet.data instanceof ArrayBuffer) ||
-        packet.data.byteLength !== 1024
-      )
-        return;
-      const samples = new Int16Array(packet.data);
-      const buffer = ctx.createBuffer(1, samples.length, 16000);
-      const channel = buffer.getChannelData(0);
-      for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+      if (peer.next > now + 0.16 || !(packet.data instanceof ArrayBuffer)) return;
+      const buffer = ctx.createBuffer(1, VOICE_SAMPLES, 16000);
+      if (!decodeVoice(packet.data, buffer.getChannelData(0))) return;
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(peer.gain);
@@ -93,6 +96,7 @@ class Call {
     if (this.stream) {
       const track = this.stream.getAudioTracks()[0];
       track.enabled = !track.enabled;
+      this.updateCapture();
       this.resume();
       update({ state: track.enabled ? 'speaking' : 'muted', reason: undefined });
       return;
@@ -120,27 +124,30 @@ class Call {
         return;
       }
       this.stream = stream;
-      stream.getAudioTracks()[0].onended = this.stop;
-      await ctx.audioWorklet.addModule('/voice-capture.js');
+      const track = stream.getAudioTracks()[0];
+      track.onended = this.stop;
+      await ctx.audioWorklet.addModule(withShare('/voice-capture.js'));
       if (seq !== this.sequence) return;
       const capture = new AudioWorkletNode(ctx, 'voice-capture', { numberOfOutputs: 0 });
+      this.capture = capture;
+      this.updateCapture();
       capture.port.onmessage = ({ data }) => {
         if (
           seq !== this.sequence ||
           !this.socket.connected ||
           !this.peers.size ||
-          !stream.getAudioTracks()[0].enabled
+          !track.enabled
         )
           return;
         this.socket.volatile.emit(SOCKET_EVENTS.VOICE, {
           kind: 'audio',
           peer: '',
           roomId: this.roomId,
-          data,
+          data: this.compressed ? encodeVoice(new Int16Array(data)) : data,
         });
       };
       ctx.createMediaStreamSource(stream).connect(capture);
-      this.socket.emit(SOCKET_EVENTS.VOICE, { kind: 'join', peer: '', roomId: this.roomId });
+      this.socket.emit(SOCKET_EVENTS.VOICE, { kind: 'join', peer: '', roomId: this.roomId, codec: 'ima4' });
       update({
         state: 'speaking',
         reason: '已开麦，等待队友加入语音',
@@ -158,6 +165,8 @@ class Call {
     if (this.stream && this.socket.connected)
       this.socket.emit(SOCKET_EVENTS.VOICE, { kind: 'leave', peer: '', roomId: this.roomId });
     this.stream?.getTracks().forEach((t) => t.stop());
+    this.capture?.port.close();
+    this.capture = undefined;
     this.stream = undefined;
     this.peers.clear();
     void this.context?.close();

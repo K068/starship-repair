@@ -4,7 +4,7 @@ module.exports = {
   apps: [
     {
       name: 'starship-repair-server',
-      cwd: path.resolve(__dirname, '../src/apps/server'),
+      cwd: path.resolve(__dirname, '../apps/server'),
       script: 'dist/index.js',
       // 房间与对局状态纯内存存储在进程 Map 中，必须保持单实例运行
       instances: 1,
