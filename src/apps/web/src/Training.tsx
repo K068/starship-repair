@@ -4,7 +4,7 @@ import { ControlCard } from './ends/OperatorEnd.tsx';
 import { HoldButton, REPORT_HOLD_MS } from './ends/RadarEnd.tsx';
 import { cueIconSvg, ROLE_META } from './meta.ts';
 
-export function TrainingPanel({ view, send }: { view: ClientRoomView; send: (action: string) => void }) {
+export function TrainingPanel({ view, send, solo = false }: { solo?: boolean; view: Pick<ClientRoomView, 'selfRole' | 'training' | 'players'>; send: (action: string) => void }) {
   const [retry, setRetry] = useState(false);
   const t = view.training!;
   const task = DRILL[t.step];
@@ -26,7 +26,7 @@ export function TrainingPanel({ view, send }: { view: ClientRoomView; send: (act
           <div>
             {t.completed
               ? '你们完成了一次抢修和点火。正式航行时图案和口令会变，每次都要重新查手册。'
-              : (task?.hint ?? '等三人都按下后，再一起按住 2 秒。有人松手就重新计时。')}
+              : (task?.hint ?? (solo ? '两位模拟船员已就位，按住点火 2 秒。' : '等三人都按下后，再一起按住 2 秒。有人松手就重新计时。'))}
           </div>
           {task && (
             <span className="tiny muted">
@@ -110,9 +110,9 @@ export function TrainingPanel({ view, send }: { view: ClientRoomView; send: (act
           </button>
         )}
         <button className="btn ghost" onClick={() => send('exit')}>
-          {t.completed ? '完成练习，返回房间' : '全队跳过练习'}
+          {solo ? '重新试玩' : t.completed ? '完成练习，返回房间' : '全队跳过练习'}
         </button>
-        <div className="tiny muted">练习不计战绩 · 2 分钟后自动返回房间</div>
+        <div className="tiny muted">{solo ? '单人试玩 · 三人联机和语音请使用完整版' : '练习不计战绩 · 2 分钟后自动返回房间'}</div>
       </div>
     </>
   );

@@ -97,3 +97,9 @@ pnpm dev
 | `pnpm release:check --chromium /usr/bin/chromium` | 在上述验证基础上，运行浏览器和模拟麦克风测试 |
 
 浏览器测试额外需要 Python 3.10+、Python Playwright 与 Chromium。按本机路径替换 `/usr/bin/chromium`。详细命令与测量边界见[验证报告](docs/V3.0性能与测试.md)。
+
+### GitHub Pages 单人试玩
+
+在装好依赖的 `src/apps/web` 目录运行 `pnpm exec vite build --config vite.trial.config.mjs`，将 `../../dist/trial/trial.html` 重命名为 `index.html`，连同同目录资源、根目录 LICENSE 和空文件 .nojekyll 发布到 gh-pages 分支根目录。main 的更新不会自动同步到试玩页。
+
+试玩入口 `src/trial.tsx` 复用 TrainingPanel 和共享训练步骤，在浏览器内切换岗位并模拟另外两名船员点火，无需房间服务或麦克风。
