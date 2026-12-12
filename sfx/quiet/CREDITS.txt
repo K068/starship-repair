@@ -1,0 +1,26 @@
+"Oculus Audio Pack 01" by Oculus VR, LLC (https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/), licensed under CC BY 4.0. Files renamed to the UCS naming convention; OGG previews transcoded from the original WAVs.
+© 2015 Oculus VR, LLC · https://creativecommons.org/licenses/by/4.0/
+https://github.com/facebookincubator/Meta-open-sound/tree/HEAD/corpora/oculus-audio-pack
+CasualPops, Wood, ScifiTraditional and WhooshSmall samples (1 = OS_01, 2 = OS_02).
+Other files: Kenney Interface Sounds (CC0) https://kenney.nl/assets/interface-sounds
+Edits: trims, fades, gain, resampling, bandpass EQ, mono 24 kHz PCM. Retain attribution.
+Cue / source / speed / low-pass Hz
+tap CasualPopsConfirm1.ogg 1.0 3700
+back CasualPopsBack1.ogg 1.0 3200
+pad WoodBack1.ogg 0.94 3550
+down interface/Audio/back_002.ogg 1.0 4100
+up WoodConfirm1.ogg 0.84 3200
+on interface/Audio/maximize_008.ogg 1.0 2800
+off interface/Audio/minimize_008.ogg 1.0 2800
+start ScifiTraditionalOpen1.ogg 1.0 3800
+stop ScifiTraditionalClose1.ogg 0.94 3000
+clear interface/Audio/confirmation_001.ogg 1.0 2500
+error CasualPopsError1.ogg 1.0 3400
+loss CasualPopsClose1.ogg 0.86 3400
+warn interface/Audio/error_008.ogg 1.0 3800
+slide WhooshSmall1.ogg 1.0 2900
+page WhooshSmall2.ogg 1.0 3800
+switch interface/Audio/toggle_001.ogg 0.83 3000
+release interface/Audio/select_002.ogg 0.92 3200
+radio ScifiTraditionalBack1.ogg 1.0 3100
+pump interface/Audio/drop_004.ogg 0.84 2650
