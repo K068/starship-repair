@@ -96,4 +96,4 @@ pnpm dev
 | `pnpm release:check` | 校验 ZIP，在中文路径解压、启动、检查版本和静态资源，再关闭进程 |
 | `pnpm release:check --chromium /usr/bin/chromium` | 在上述验证基础上，运行浏览器和模拟麦克风测试 |
 
-浏览器测试额外需要 Python 3.10+、Python Playwright 与 Chromium。按本机路径替换 `/usr/bin/chromium`。详细命令与测量边界见[验证报告](docs/V3.0性能与测试.md)。早期原型与历史路演资料在[归档目录](archive/README.md)。
+浏览器测试额外需要 Python 3.10+、Python Playwright 与 Chromium。按本机路径替换 `/usr/bin/chromium`。详细命令与测量边界见[验证报告](docs/V3.0性能与测试.md)。

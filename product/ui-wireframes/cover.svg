@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 292" role="img" aria-labelledby="title">
+<title id="title">错位视野 · 星际破船抢修队</title>
+<defs>
+<pattern id="stripe" width="48" height="24" patternUnits="userSpaceOnUse" patternTransform="skewX(-38)"><rect width="48" height="24" fill="#16191f"/><rect width="24" height="24" fill="#ffcb2b"/></pattern>
+<pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M34 0H0V34" fill="none" stroke="#414955"/></pattern>
+<g id="bolt" stroke="#141518" stroke-width="3"><circle r="7" fill="#bcb3a3"/><path d="M-4 4L4-4"/></g>
+<g id="light"><circle r="10" stroke="#101219" stroke-width="4"/><circle cx="-2" cy="-3" r="3" fill="white" opacity=".75"/></g>
+</defs>
+<rect x="4" y="4" width="1112" height="284" rx="32" fill="#eae2ce" stroke="#101219" stroke-width="8"/>
+<use href="#bolt" x="28" y="28"/><use href="#bolt" x="1092" y="28"/><use href="#bolt" x="28" y="264"/><use href="#bolt" x="1092" y="264"/>
+<rect x="67" y="17" width="986" height="14" rx="7" fill="url(#stripe)"/>
+<rect x="67" y="261" width="986" height="14" rx="7" fill="url(#stripe)"/>
+<rect x="30" y="44" width="1060" height="204" rx="22" fill="#222934" stroke="#0c1015" stroke-width="7"/>
+<rect x="32" y="47" width="1056" height="198" rx="18" fill="url(#grid)"/>
+<g font-family="system-ui,sans-serif" font-weight="900">
+<text x="78" y="91" font-size="20" letter-spacing="5" fill="#ffcb2b">STARSHIP REPAIR　 /　 03</text>
+<text x="72" y="172" font-size="76" letter-spacing="7" fill="#fff5dc">错位视野</text>
+<text x="80" y="219" font-size="27" letter-spacing="9" fill="#ffcb2b">星际破船抢修队</text>
+</g>
+<path d="M528 146H1020" stroke="#c1c7cd" stroke-width="4" stroke-dasharray="6 10"/>
+<g stroke="#101219" stroke-width="6">
+<rect x="506" y="84" width="124" height="124" rx="22" fill="#57b6ff"/><circle cx="568" cy="146" r="48" fill="#222934"/><circle cx="568" cy="146" r="27" stroke="#f6639c" stroke-width="13" fill="none"/>
+<g transform="translate(708 96)"><path fill="#ffcb2b" d="M0 0H119V106H0Z"/><path fill="#fff5dc" d="M-5-7Q28-15 59-3Q91-15 124-7V91Q90 83 59 96Q27 83-5 91Z"/><path d="M59-3V96M75 20H109M75 40H109M75 60H98M10 60H42" fill="none"/><circle cx="26" cy="26" r="13" stroke="#f6639c" stroke-width="8" fill="none"/></g>
+<rect x="906" y="84" width="124" height="124" rx="22" fill="#ff8279"/><rect x="923" y="103" width="90" height="92" rx="18" fill="#196631"/><rect x="923" y="97" width="90" height="84" rx="18" fill="#45c354"/><path d="M952 115H984" stroke-linecap="round"/>
+</g>
+<use href="#light" x="1008" y="67" fill="#58b7ff"/><use href="#light" x="1036" y="67" fill="#ffcb2b"/><use href="#light" x="1064" y="67" fill="#ff8279"/>
+</svg>
