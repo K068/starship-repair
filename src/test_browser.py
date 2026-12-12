@@ -1,0 +1,157 @@
+"""仅针对本机测试实例。详见 README.md。"""
+import argparse
+import re
+import unittest
+from playwright.sync_api import sync_playwright
+
+parser = argparse.ArgumentParser(description="对本地构建运行浏览器回归用例，至少指定一个端口。")
+parser.add_argument("--game-port", type=int)
+parser.add_argument("--chromium", help="可选的 Chromium 可执行文件路径")
+args = parser.parse_args()
+if not args.game_port:
+    parser.error("请指定 --game-port")
+
+def button(p, pattern):
+    return p.get_by_role("button", name=re.compile(pattern))
+
+def text(p):
+    return p.locator("body").inner_text()
+
+class BrowserTest(unittest.TestCase):
+    def page(self, width=390):
+        context = chromium.new_context(
+            viewport={"width": width, "height": 844 if width < 768 else 960},
+            is_mobile=width < 768, has_touch=width < 768,
+            locale="zh-CN", timezone_id="Asia/Shanghai",
+        )
+        self.addCleanup(context.close)
+        context.set_default_timeout(5200)
+        context.route("**/*", lambda route: route.continue_()
+                      if route.request.url.startswith((self.base + "/", "data:", "blob:"))
+                      else route.abort())
+        return context.new_page()
+
+@unittest.skipUnless(args.game_port, "未选星际破船抢修队")
+class Repair(BrowserTest):
+    base = "http://127.0.0.1:" + str(args.game_port)
+
+    def host(self):
+        p = self.page()
+        p.goto(self.base)
+        button(p,"进入大厅").click()
+        button(p,"✅ 准备").wait_for()
+        return p, p.evaluate("sessionStorage.getItem('starship_room_id')")
+
+    def test_three_roles(self):
+        """三端开局、雷达长按通报、手册翻页与注塑控制台。"""
+        host, code = self.host()
+        pages = [host, self.page(), self.page()]
+        for p in pages[1:]:
+            p.goto(self.base + "/?room=" + code)
+            button(p, "✅ 准备").wait_for()
+        for p in pages:
+            button(p, "✅ 准备").click()
+        crew = {p.locator(".frame").get_attribute("data-role"): p for p in pages}
+        button(host, "点火起飞").click()
+        a, b, c = crew["radar"], crew["operator"], crew["manual"]
+        report = a.get_by_text("📡 按住通报", exact=True).first
+        report.wait_for(timeout=12000)
+        report.click(delay=1100)
+        a.get_by_text("📡 已通报", exact=True).first.wait_for()
+        self.assertEqual(b.locator("button.okey").count(), 4)
+        self.assertEqual(b.locator(".togglekey").count(), 2)
+        self.assertEqual(b.locator(".valvekey").count(), 2)
+        button(c, "电路舱").click()
+        self.assertGreater(c.locator(".manual-rule").count(), 0)
+        for p in pages:
+            self.assertFalse(button(p, "退出房间").is_enabled())
+
+    def test_join(self):
+        """对照组 · 另一名玩家可加入有效房间"""
+        p, code = self.host()
+        q = self.page()
+        q.goto(self.base + "/?room=" + code)
+        button(q,"✅ 准备").wait_for()
+        self.assertIn(code, text(q))
+
+    def test_wrong_code(self):
+        """G02 错误房号提示消失后仍有操作入口"""
+        p = self.page()
+        p.goto(self.base + "/?room=0000")
+        p.wait_for_timeout(750)
+        if button(p,"关闭").is_visible():
+            button(p,"关闭").click()
+        p.wait_for_timeout(1000)
+        button(p, "返回首页").click()
+        button(p, "手动输入房间号").click()
+        _, code = self.host()
+        p.get_by_placeholder("4 位房间号").fill(code)
+        button(p, "^加入$").click()
+        button(p, "✅ 准备").wait_for()
+        self.assertIn(code, text(p))
+
+    def test_stale_session(self):
+        """刷新后存档房间已失效，也能重新建房。"""
+        p, _ = self.host()
+        p.evaluate("sessionStorage.setItem('starship_room_id', '0000')")
+        p.reload()
+        button(p, "返回首页").click()
+        button(p, "进入大厅").wait_for()
+        self.assertNotEqual(p.evaluate("sessionStorage.getItem('starship_room_id')"), "0000")
+
+    def test_leave_and_recreate(self):
+        p, code = self.host()
+        button(p, "退出房间").click()
+        button(p, "进入大厅").wait_for()
+        self.assertNotEqual(p.evaluate("sessionStorage.getItem('starship_room_id')"), code)
+
+    def test_return(self):
+        """G02 单人加两名机器人，结算后回到可操作页面"""
+        p, _ = self.host()
+        for _ in range(2):
+            button(p, "加 AI").click()
+            p.wait_for_timeout(200)
+        button(p,"✅ 准备").click()
+        button(p,"点火起飞").click()
+        button(p,"返回大厅").wait_for(timeout=150000)
+        button(p,"返回大厅").click()
+        p.wait_for_timeout(1200)
+        button(p, "进入大厅").wait_for()
+
+    def test_offline(self):
+        """G04 已准备的真人离线后不能开局"""
+        p, code = self.host()
+        q = self.page()
+        q.goto(self.base + "/?room=" + code)
+        button(q,"✅ 准备").click()
+        button(q,"取消准备").wait_for()
+        q.close()
+        p.wait_for_timeout(600)
+        button(p,"加 AI").click()
+        button(p,"✅ 准备").click()
+        p.wait_for_timeout(300)
+        self.assertFalse(button(p,"点火起飞").is_enabled())
+
+    def test_delayed_lan(self):
+        """G07 延迟返回地址后入房链接无需点击就能更新"""
+        p = self.page()
+        pending = []
+        p.route("**/lanips", lambda route: pending.append(route))
+        p.goto(self.base,wait_until="domcontentloaded")
+        p.wait_for_timeout(650)
+        self.assertTrue(pending)
+        pending[0].fulfill(status=200, json={"ips":["192.0.2.35"],"public":False})
+        p.wait_for_timeout(1600)
+        self.assertIn("192.0.2.35", text(p))
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        chromium = pw.chromium.launch(headless=True, executable_path=args.chromium)
+        try:
+            suite = unittest.TestSuite()
+            if args.game_port:
+                suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(Repair))
+            result = unittest.TextTestRunner(verbosity=2).run(suite)
+        finally:
+            chromium.close()
+    raise SystemExit(0 if result.wasSuccessful() else 1)

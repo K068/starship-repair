@@ -227,10 +227,11 @@ gameEngine = new GameEngine(
     },
     onSfxTrigger: emitSfx,
     onGameEnded: (room) => {
+      const result = room.result;
       void generateBattleReport(room)
         .catch(() => buildFallbackReport(room))
         .then((report) => {
-          if (room.phase !== 'RESULT' || !room.result) {
+          if (room.phase !== 'RESULT' || !room.result || room.result !== result || roomManager.getRoom(room.roomId) !== room) {
             return;
           }
           room.result.report = report;
@@ -286,6 +287,9 @@ function emitSocketError(
   });
 }
 
+// A reconnect invalidates the previous disconnect's grace period.
+const disconnectTimers = new WeakMap<RoomState['players'][number], NodeJS.Timeout>();
+
 io.on('connection', (socket) => {
   fastify.log.info({ socketId: socket.id }, 'Client connected');
 
@@ -323,6 +327,9 @@ io.on('connection', (socket) => {
         playerId: player.clientId,
       });
       if (reconnected) {
+        botSimulator?.resumeHuman(room, player);
+        clearTimeout(disconnectTimers.get(player));
+        disconnectTimers.delete(player);
         fastify.log.info(
           { roomId: room.roomId, clientId: player.clientId },
           'Player reconnected to room',
@@ -393,6 +400,7 @@ io.on('connection', (socket) => {
         clientId: payload.clientId,
       });
       if (room) broadcastRoomState(room);
+      else disposeRoom(payload.roomId);
     } catch (err) {
       emitSocketError(socket, err);
     }
@@ -591,10 +599,37 @@ io.on('connection', (socket) => {
         'Player disconnected',
       );
       gameEngine.handlePlayerDisconnect(result.room);
+      const { room, player } = result;
+      if (room.phase === 'PLAYING' || room.phase === 'BRIEFING') {
+        setTimeout(() => {
+          if (disconnectTimers.get(player) !== timer || player.isConnected ||
+              !room.players.includes(player) || roomManager.getRoom(room.roomId) !== room ||
+              (room.phase !== 'PLAYING' && room.phase !== 'BRIEFING')) return;
+          botSimulator?.substitute(room, player);
+          emitSfx(room.roomId, { type: 'alarm', message: '队友掉线，AI 临时接管，重连后交还操作' });
+        }, 3000).unref();
+      }
+      const expire = () => {
+        if (roomManager.getRoom(room.roomId) !== room || player.isConnected || !room.players.includes(player)) return;
+        if (room.phase !== 'LOBBY' && room.phase !== 'RESULT') {
+          disconnectTimers.set(player, setTimeout(expire, 5000).unref());
+          return;
+        }
+        const remaining = roomManager.leaveRoom(room.roomId, player.clientId).room;
+        if (remaining) broadcastRoomState(remaining);
+        else disposeRoom(room.roomId);
+      };
+      const timer = setTimeout(expire, 30000).unref();
+      disconnectTimers.set(player, timer);
       broadcastRoomState(result.room);
     }
   });
 });
+
+function disposeRoom(id: string): void {
+  gameEngine.disposeRoom(id);
+  botSimulator?.cleanupRoom(id);
+}
 
 async function shutdown(): Promise<void> {
   botSimulator?.stopAll();

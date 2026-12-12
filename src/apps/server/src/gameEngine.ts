@@ -193,7 +193,7 @@ export class GameEngine {
         `还差 ${MAX_PLAYERS - room.players.length} 人才能起飞`,
       );
     }
-    if (!room.players.every((player) => player.isReady)) {
+    if (!room.players.every((player) => player.isReady && (player.isConnected || player.isBot))) {
       throw new RoomError('PLAYERS_NOT_READY', '还有队友没准备');
     }
 
@@ -344,22 +344,20 @@ export class GameEngine {
         crisis.steps[crisis.currentStepIndex]?.controlId === controlId &&
         crisis.steps[crisis.currentStepIndex]?.actionType === 'double_tap',
     );
-    const pendingTap = runtime.pendingDoubleTap;
+    const now = performance.now();
+    const pending = runtime.pendingDoubleTap;
     runtime.pendingDoubleTap = null;
-    // Pressing anything else ends the wait: the held-back tap counts as a plain tap.
-    if (pendingTap && !(actionType === 'tap' && wantsDoubleTap)) {
-      const held = room.panelControls.find((item) => item.id === pendingTap.controlId);
-      const operator = room.players.find((item) => item.role === 'operator');
-      if (held) this.judgeOperation(room, runtime, player, held, 'tap');
-    }
-    if (actionType === 'tap' && wantsDoubleTap) {
-      if (
-        pendingTap?.controlId === controlId &&
-        runtime.simNow - pendingTap.at <= DOUBLE_TAP_WINDOW_MS
-      ) {
-        actionType = 'double_tap';
-      } else {
-        runtime.pendingDoubleTap = { controlId, at: runtime.simNow };
+    const candidate = actionType === 'tap' && wantsDoubleTap;
+    if (candidate && pending?.controlId === controlId && now - pending.at <= DOUBLE_TAP_WINDOW_MS) {
+      actionType = 'double_tap';
+    } else {
+      if (pending) {
+        const held = room.panelControls.find(item => item.id === pending.controlId);
+        if (held) this.judgeOperation(room, runtime, player, held, 'tap');
+        if (room.phase !== 'PLAYING') return;
+      }
+      if (candidate) {
+        runtime.pendingDoubleTap = { controlId, at: now };
         this.callbacks.onStateChanged(room, runtime.simNow);
         return;
       }
@@ -371,7 +369,7 @@ export class GameEngine {
   /** Settle a lone tap whose double-tap window has closed; called from the tick. */
   private settlePendingTap(room: RoomState, runtime: RoomRuntime): void {
     const pending = runtime.pendingDoubleTap;
-    if (!pending || runtime.simNow - pending.at <= DOUBLE_TAP_WINDOW_MS) return;
+    if (!pending || performance.now() - pending.at <= DOUBLE_TAP_WINDOW_MS) return;
     runtime.pendingDoubleTap = null;
     if (room.phase !== 'PLAYING') return;
     const control = room.panelControls.find((item) => item.id === pending.controlId);
@@ -708,6 +706,8 @@ export class GameEngine {
       player.isHoldingEmergency = false;
       return;
     }
+    // A complete hold can end between simulation ticks.
+    if (!down && player.isHoldingEmergency && !this.advanceEmergency(room, runtime)) return;
     setHold(room, this.emergencyHost(room, runtime), runtime.emergency, player.role, player.clientId, down);
     room.updatedAt = runtime.simNow;
     this.callbacks.onStateChanged(room, runtime.simNow);
@@ -1114,6 +1114,7 @@ export class GameEngine {
   private emergencyHost(room: RoomState, runtime: RoomRuntime): EmergencyHost {
     return {
       simNow: runtime.simNow,
+      holdNow: performance.now() * this.timeScale,
       log: (type, detail, actorId) =>
         this.appendLog(room, runtime, type, room.players.find((p) => p.clientId === actorId), detail),
       announce: (message, targetRole) => this.announceTo(room, message, targetRole),
@@ -1499,6 +1500,11 @@ export class GameEngine {
       detail,
     };
     room.actionLogs.push(entry);
+  }
+
+  disposeRoom(roomId: string): void {
+    this.stopRoomTimer(roomId);
+    this.runtimes.delete(roomId);
   }
 
   private stopRoomTimer(roomId: string): void {

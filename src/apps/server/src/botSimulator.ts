@@ -56,13 +56,27 @@ export class BotSimulator {
     this.mistakeProbability = options.mistakeProbability ?? 0.15;
   }
 
+  private readonly substitutes = new WeakSet<RoomState['players'][number]>();
+
+  substitute(room: RoomState, player: RoomState['players'][number]): void {
+    this.substitutes.add(player);
+    this.onRoomStateChanged(room);
+  }
+
+  resumeHuman(room: RoomState, player: RoomState['players'][number]): void {
+    if (!this.substitutes.delete(player)) return;
+    // Cancel delayed inputs before the human regains control. Other bots reschedule next tick.
+    this.cleanupRoom(room.roomId);
+    player.isHoldingEmergency = false;
+  }
+
   onRoomStateChanged(room: RoomState): void {
     if (room.phase === 'LOBBY' || room.phase === 'RESULT') {
       this.cleanupRoom(room.roomId);
       return;
     }
 
-    const bots = room.players.filter((player) => player.isBot);
+    const bots = room.players.filter((player) => player.isBot || (!player.isConnected && this.substitutes.has(player)));
     if (bots.length === 0) {
       return;
     }

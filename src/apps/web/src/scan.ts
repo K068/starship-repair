@@ -55,7 +55,7 @@ export const ScanHost: ScanHostState = {
 /** 向服务端要本机局域网 IP；失败不致命，退回 location.origin。 */
 export async function initScanHost(): Promise<void> {
   try {
-    const res = await fetch(withShare('/lanips'), { cache: 'no-store' });
+    const res = await fetch(withShare('/lanips'), { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as {
       ips?: string[];

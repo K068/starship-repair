@@ -21,7 +21,7 @@ import { ManualEnd } from './ends/ManualEnd.tsx';
 import { Portal } from './screens/Portal.tsx';
 import { Lobby } from './screens/Lobby.tsx';
 import { Result } from './screens/Result.tsx';
-import { clearRoomFromURL, initScanHost, roomIdFromURL } from './scan.ts';
+import { clearRoomFromURL, roomIdFromURL } from './scan.ts';
 import { installPressFeedback } from './press.ts';
 import { ACT_LABEL } from './labels.ts';
 import { VoiceButton } from './VoiceButton.tsx';
@@ -67,6 +67,8 @@ export default function App() {
   const [showPortal, setShowPortal] = useState<boolean>(
     () => !roomIdFromURL() && !sessionStorage.getItem(STORAGE_ROOM_ID),
   );
+  const leavingRef = useRef(false);
+  const [joinFailed, setJoinFailed] = useState(false);
   const pendingJoinRef = useRef<string | null>(null);
   const autoCreatedRef = useRef(false);
   /** 此刻是否应该待在语音频道里（对局中 = true）。凭证响应回来时按它判断要不要真进 */
@@ -77,7 +79,7 @@ export default function App() {
   playerNameRef.current = playerName;
 
   useEffect(() => {
-    void initScanHost();
+
     installUiSound();
     installPressFeedback();
     installVoiceCleanup();
@@ -104,18 +106,40 @@ export default function App() {
     const socket = getSocket();
     socketRef.current = socket;
 
+    let awaitingRoom = false;
     socket.on('connect', () => {
+      awaitingRoom = true;
       setConnected(true);
       setErrorMsg(null);
-      /* 手动输码加入：leaveRoom 触发的重连到这里，把待加入的房间号发出去 */
+      // Do not rejoin a room we were already leaving if its acknowledgement was lost.
+      if (leavingRef.current) {
+        sessionStorage.removeItem(STORAGE_ROOM_ID);
+        setView(null);
+      }
+      leavingRef.current = false;
       const pending = pendingJoinRef.current;
       if (pending) {
         pendingJoinRef.current = null;
+        sessionStorage.removeItem(STORAGE_ROOM_ID);
+        setView(null);
+        setShowPortal(false);
+        autoCreatedRef.current = true;
         socket.emit(SOCKET_EVENTS.ROOM_JOIN, {
           roomId: pending,
           clientId,
           playerName: playerNameRef.current.trim() || '船员',
         });
+        return;
+      }
+      // With no confirmed seat, recover via the portal.
+      if (!sessionStorage.getItem(STORAGE_ROOM_ID) && !roomIdFromURL()) {
+        autoCreatedRef.current = false;
+        setJoinFailed(false);
+        setShowPortal(true);
+      }
+      // An explicit invitation takes priority over the previous session.
+      if (roomIdFromURL()) {
+        sessionStorage.removeItem(STORAGE_ROOM_ID);
         return;
       }
       const saved = sessionStorage.getItem(STORAGE_ROOM_ID);
@@ -129,6 +153,7 @@ export default function App() {
     });
 
     socket.on('disconnect', () => {
+      pending = null;
       setConnected(false);
       setJoined(false);
       // 断线后语音频道也要退，否则重连回来会挂着旧房间的音频
@@ -138,6 +163,8 @@ export default function App() {
     socket.on(SOCKET_EVENTS.ROOM_JOINED, ({ roomId }) => {
       sessionStorage.setItem(STORAGE_ROOM_ID, roomId);
       setErrorMsg(null);
+      awaitingRoom = false;
+      setJoinFailed(false);
       setJoined(true);
       // 注意：这里不再请求语音凭证。进了频道就在烧时长，
       // 大厅等人时挂着三台手机纯属白烧 —— 改由下面的「阶段驱动」effect 在开局后才进。
@@ -175,6 +202,7 @@ export default function App() {
       );
     };
     socket.on(SOCKET_EVENTS.GAME_STATE_UPDATE, ({ state }) => {
+      if (state.roomId !== sessionStorage.getItem(STORAGE_ROOM_ID)) return;
       pending = state;
       stateReceivedAtRef.current = Date.now();
       // Backgrounded tabs pause requestAnimationFrame; on a phone whose screen
@@ -194,9 +222,39 @@ export default function App() {
       if (payload.type === 'explosion') kick('shake2');
     });
 
-    socket.on(SOCKET_EVENTS.GAME_ERROR, ({ message }) => setErrorMsg(message));
+    socket.on(SOCKET_EVENTS.ROOM_LEFT, ({ roomId }) => {
+      if (roomId !== sessionStorage.getItem(STORAGE_ROOM_ID)) return;
+      pending = null;
+      leavingRef.current = false;
+      sessionStorage.removeItem(STORAGE_ROOM_ID);
+      setView(null);
+      setJoined(false);
+      setErrorMsg(null);
+      const code = pendingJoinRef.current;
+      pendingJoinRef.current = null;
+      setShowPortal(!code);
+      autoCreatedRef.current = !!code;
+      awaitingRoom = true;
+      if (code) socket.emit(SOCKET_EVENTS.ROOM_JOIN, {
+        roomId: code, clientId, playerName: playerNameRef.current.trim() || '船员',
+      });
+    });
+    socket.on(SOCKET_EVENTS.GAME_ERROR, ({ message }) => {
+      setErrorMsg(message);
+      leavingRef.current = false;
+      pendingJoinRef.current = null;
+      if (awaitingRoom || !sessionStorage.getItem(STORAGE_ROOM_ID)) {
+        pending = null;
+        setView(null);
+        sessionStorage.removeItem(STORAGE_ROOM_ID);
+        autoCreatedRef.current = true;
+        setJoinFailed(true);
+      }
+    });
 
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      socket.off(SOCKET_EVENTS.ROOM_LEFT);
       socket.off('connect');
       socket.off('disconnect');
       socket.off(SOCKET_EVENTS.ROOM_JOINED);
@@ -301,30 +359,21 @@ export default function App() {
       return;
     }
     setErrorMsg(null);
-    setShowPortal(false);
-    autoCreatedRef.current = true; // 阻止重连后再次自动建房
-    pendingJoinRef.current = code;
-    leaveRoom();
-  };
-
-  const leaveRoom = () => {
-    // Tell the server first so the seat is freed and an empty room is deleted.
-    if (view) {
-      emit(SOCKET_EVENTS.ROOM_LEAVE, { roomId: view.roomId, clientId });
+    if (code === view?.roomId) {
+      setShowPortal(false);
+      return;
     }
-    sessionStorage.removeItem(STORAGE_ROOM_ID);
-    setView(null);
-    void leaveVoice();
-    socketRef.current?.disconnect();
-    socketRef.current?.connect();
+    leaveRoom(code);
   };
 
-  /* 退出到门户页：清掉自动建房标记，重连后重新开一间，队友扫新码 */
-  const exitToPortal = () => {
-    leaveRoom();
-    autoCreatedRef.current = false;
-    setShowPortal(true);
+  const leaveRoom = (nextCode: string | null = null) => {
+    if (!view || !connected || leavingRef.current) return;
+    leavingRef.current = true;
+    pendingJoinRef.current = nextCode;
+    emit(SOCKET_EVENTS.ROOM_LEAVE, { roomId: view.roomId, clientId });
   };
+
+  const exitToPortal = () => leaveRoom();
 
   /* ── 对局操作：服务端按当前连接校验身份，payload 里的 clientId 只用于核对 ── */
   const send = (event: keyof ClientToServerEvents, payload: Record<string, unknown>) => {
@@ -433,7 +482,18 @@ export default function App() {
       )}
 
       {/* 建房 / 扫码加入的等待态 */}
-      {!view && (
+      {!view && joinFailed && (
+        <div className="plate center">
+          <p>未能进入房间，请返回首页重新输入房间号。</p>
+          <button type="button" className="btn" disabled={!connected} onClick={() => {
+            setErrorMsg(null);
+            setJoinFailed(false);
+            setShowPortal(true);
+            emit(SOCKET_EVENTS.ROOM_CREATE, { clientId, playerName: playerNameRef.current.trim() || '船长' });
+          }}>返回首页 · 重新建房或加入</button>
+        </div>
+      )}
+      {!view && !joinFailed && (
         <div className="plate center" style={{ padding: '34px 12px' }}>
           <div className="strong">正在创建房间…</div>
           <div className="tiny muted" style={{ marginTop: 6 }}>
@@ -575,7 +635,7 @@ export default function App() {
       {/* 底部工具：margin-top:auto 把它压到外壳底部。结算页已有「返回大厅」，不重复放。 */}
       {view && !showPortal && view.phase !== 'RESULT' && (
         <div className="row" style={{ justifyContent: 'center', gap: 8, marginTop: 'auto' }}>
-          <button type="button" className="btn sm ghost" onClick={exitToPortal}>
+          <button type="button" className="btn sm ghost" disabled={!connected || view.phase !== 'LOBBY'} onClick={exitToPortal}>
             退出房间
           </button>
           <button

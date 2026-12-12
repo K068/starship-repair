@@ -1,3 +1,5 @@
+import { mock } from 'node:test';
+import { createEmergencyRuntime, setHold, startIgnition, tickEmergency, type EmergencyHost } from './engineEmergency.js';
 import assert from 'node:assert/strict';
 import {
   type PlayerRole,
@@ -376,7 +378,67 @@ async function testHumanBotMixes(): Promise<void> {
   console.log('[p3] 1- and 2-human matches with bots passed');
 }
 
+async function testInputBoundaries(): Promise<void> {
+  for (const gap of [449, 450, 451]) {
+    const { room, engine } = makeFixture(QUIET_PLAN);
+    try {
+      engine.startGame(room.roomId, 'a', true);
+      await until(() => room.activeCrises.length > 0, 'a double-tap target');
+      const crisis = room.activeCrises[0];
+      const button = room.panelControls.find(c => c.controlType === 'button')!;
+      crisis.steps = [{
+        controlId: button.id, color: button.color, icon: button.icon,
+        controlType: 'button', actionType: 'double_tap',
+      }];
+      let now = 1000;
+      const clock = mock.method(performance, 'now', () => now);
+      try {
+        engine.handleOperateControl(room.roomId, 'b', button.id, 'tap');
+        now += gap;
+        engine.handleOperateControl(room.roomId, 'b', button.id, 'tap');
+        assert.equal(crisis.currentStepIndex, gap <= 450 ? 1 : 0);
+        assert.equal(room.players.find(p => p.role === 'operator')!.stats.wrongOps, gap > 450 ? 1 : 0);
+      } finally {
+        clock.mock.restore();
+      }
+    } finally {
+      engine.stopAll();
+    }
+  }
+  console.log('[p3] Double tap at 449, 450 and 451 ms passed');
+}
+
+function testContinuousHold(): void {
+  const { room } = makeFixture(QUIET_PLAN);
+  const runtime = createEmergencyRuntime();
+  const host: EmergencyHost = {
+    simNow: 0, holdNow: 0, log() {}, announce() {}, damage: () => true, reward() {},
+    close: () => { room.emergency = null; },
+  };
+  startIgnition(room, host);
+  const event = room.emergency!;
+  event.stage = 'hold';
+  const hold = (index: number, down: boolean, holdNow: number) => {
+    const p = room.players[index];
+    setHold(room, { ...host, holdNow }, runtime, p.role, p.clientId, down);
+  };
+  const tick = (holdNow: number) => tickEmergency(room, { ...host, holdNow }, runtime);
+  hold(0, true, 0);
+  hold(1, true, 0);
+  hold(2, true, 250);
+  assert.equal(tick(1750), 'running');
+  assert.equal(event.progress, 0.75);
+  hold(1, false, 1800);
+  assert.equal(event.progress, 0);
+  hold(1, true, 1810);
+  assert.equal(tick(3809), 'running');
+  assert.equal(tick(3810), 'ignited');
+  console.log('[p3] Continuous ignition hold restart passed');
+}
+
 async function main(): Promise<void> {
+  testContinuousHold();
+  await testInputBoundaries();
   await testDoubleTapMerging();
   await testCrisisTimeout();
   await testIdleCrewLoses();

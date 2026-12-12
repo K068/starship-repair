@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { IN_WECHAT, ScanHost, joinURL } from './scan.ts';
+import { IN_WECHAT, ScanHost, joinURL, initScanHost } from './scan.ts';
 
 interface RoomQRProps {
   roomId: string;
@@ -12,15 +12,20 @@ interface RoomQRProps {
  * 容器固定白底 + 留白，保证任何背景下都能被扫出来。
  */
 export function RoomQR({ roomId, size = 168 }: RoomQRProps) {
+  const [ready, setReady] = useState(ScanHost.ready);
+  useEffect(() => {
+    if (!ready) void initScanHost().then(() => setReady(true));
+  }, [ready]);
+  const url = ready ? joinURL(roomId) : '';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !roomId) return;
+    if (!canvas || !url) return;
     let cancelled = false;
 
-    QRCode.toCanvas(canvas, joinURL(roomId), {
+    QRCode.toCanvas(canvas, url, {
       width: size,
       margin: 2,
       errorCorrectionLevel: 'M',
@@ -36,8 +41,12 @@ export function RoomQR({ roomId, size = 168 }: RoomQRProps) {
     return () => {
       cancelled = true;
     };
-  }, [roomId, size, ScanHost.ready, ScanHost.lanIP, ScanHost.public]);
+  }, [size, url]);
 
+  if (!ready) return <div>正在准备进房地址…</div>;
+  if (ScanHost.loopback && !ScanHost.lanIP && !ScanHost.public) {
+    return <div>暂未获取局域网地址，请在同一服务手动输入房号 {roomId}</div>;
+  }
   if (failed) {
     return (
       <div className="qrfail">
@@ -53,7 +62,7 @@ export function RoomQR({ roomId, size = 168 }: RoomQRProps) {
       </div>
       <div className="qrcap">
         队友扫码直接进房
-        <div className="qrurl">{joinURL(roomId)}</div>
+        <div className="qrurl">{url}</div>
       </div>
       {IN_WECHAT && (
         <div className="qrnote">

@@ -194,6 +194,7 @@ export class RoomManager {
       }
       existing.socketId = socketId;
       existing.isConnected = true;
+      this.bumpStateVersion(room);
       if (room.phase === 'LOBBY' && playerName.trim()) {
         existing.name = this.normalizeName(playerName);
       }
@@ -426,7 +427,7 @@ export class RoomManager {
       }
     }
     if (room.players.length > 0 && !room.players.some((item) => item.isHost)) {
-      room.players[0].isHost = true;
+      (room.players.find(member => member.isConnected) ?? room.players[0]).isHost = true;
     }
 
     if (room.players.length === 0) {
@@ -477,6 +478,8 @@ export class RoomManager {
     }
 
     player.isConnected = false;
+    if (room.phase === 'LOBBY') player.isReady = false;
+    this.bumpStateVersion(room);
     player.socketId = null;
     player.isHoldingEmergency = false;
     room.updatedAt = Date.now();

@@ -22,8 +22,6 @@ export const IGNITION_CODE_WINDOW_MS = 16000;
 export const IGNITION_HOLD_MS = 2000;
 const CODE_LENGTH = 3;
 const IGNITION_CODE_LENGTH = 4;
-/** Simulated length of one engine tick, which is the smallest unit of held time. */
-const TICK_MS = 500;
 const WRONG_COLOUR_HEALTH_COST = 3;
 const COLOURS: ControlColor[] = ['red', 'yellow', 'blue', 'green'];
 
@@ -36,6 +34,7 @@ export type EmergencyLogType =
 /** What the directive module needs from the room in order to run. */
 export interface EmergencyHost {
   readonly simNow: number;
+  readonly holdNow: number;
   log(type: EmergencyLogType, detail: string, actorId?: string): void;
   announce(message: string, targetRole?: PlayerRole): void;
   /** Apply hull damage. Returns false when it ended the match. */
@@ -50,7 +49,7 @@ export interface EmergencyHost {
 export type EmergencyTick = 'running' | 'match_over' | 'ignited' | 'ignition_failed';
 
 export interface EmergencyRuntime {
-  /** First moment the whole crew held the ignition button together; null while anyone is off. */
+  /** Monotonic start of the current uninterrupted handle or crew hold. */
   allHeldSince: number | null;
 }
 
@@ -178,17 +177,9 @@ export function taskFor(event: EmergencyEvent, role: PlayerRole): string {
 }
 
 function holders(room: RoomState): string[] {
-  return room.players
-    .filter((player) => player.isHoldingEmergency && (player.isBot || player.isConnected))
-    .map((player) => player.clientId);
+  return room.players.filter(player => player.isHoldingEmergency).map(player => player.clientId);
 }
 
-/** Players whose hand on the button counts: crew at their post. */
-function onDuty(room: RoomState): number {
-  return room.players.filter((player) => player.isBot || player.isConnected).length;
-}
-
-/** True when this player's holding counts for the current event. */
 function mayHold(event: EmergencyEvent, role: PlayerRole): boolean {
   if (event.kind === 'IGNITION') return event.stage === 'hold';
   return event.kind === 'HOLD' && event.targetRole === role;
@@ -214,8 +205,10 @@ export function setHold(
   if (down === player.isHoldingEmergency) return;
   player.isHoldingEmergency = down;
   if (down) host.log('EMERGENCY_HOLD', '按住应急手柄', clientId);
-  runtime.allHeldSince =
-    event.kind === 'IGNITION' && holders(room).length >= onDuty(room) ? host.simNow : null;
+  const complete = down && (event.kind === 'HOLD' || holders(room).length === room.players.length);
+  runtime.allHeldSince = complete ? host.holdNow : null;
+  event.holdAccumulatedMs = 0;
+  event.progress = 0;
 }
 
 export function tap(room: RoomState, host: EmergencyHost, role: PlayerRole, clientId: string): void {
@@ -291,23 +284,18 @@ export function tickEmergency(
   const event = room.emergency;
   if (!event) return 'running';
 
-  if (event.kind === 'HOLD') {
-    // Must be one unbroken hold: letting go starts the two seconds again.
-    event.holdAccumulatedMs = holders(room).length > 0 ? event.holdAccumulatedMs + TICK_MS : 0;
+  if (event.kind === 'HOLD' || (event.kind === 'IGNITION' && event.stage === 'hold')) {
+    const required = event.kind === 'HOLD' ? 1 : room.players.length;
+    if (holders(room).length < required) runtime.allHeldSince = null;
+    event.holdAccumulatedMs = runtime.allHeldSince === null ? 0 : host.holdNow - runtime.allHeldSince;
     event.progress = Math.min(1, event.holdAccumulatedMs / event.requiredHoldMs);
-    if (event.holdAccumulatedMs >= event.requiredHoldMs) {
+  }
+  if (event.kind === 'HOLD') {
+    if (event.progress >= 1) {
       succeed(room, host, '应急手柄已稳住');
+      return 'running';
     }
   } else if (event.kind === 'IGNITION' && event.stage === 'hold') {
-    // The three must hold together: progress is the longest unbroken stretch so far.
-    if (runtime.allHeldSince !== null && holders(room).length < onDuty(room)) {
-      runtime.allHeldSince = null;
-    }
-    event.holdAccumulatedMs = Math.max(
-      event.holdAccumulatedMs,
-      runtime.allHeldSince === null ? 0 : host.simNow - runtime.allHeldSince,
-    );
-    event.progress = Math.min(1, event.holdAccumulatedMs / event.requiredHoldMs);
     if (event.holdAccumulatedMs >= event.requiredHoldMs) {
       host.log('EMERGENCY_SUCCESS', '曲速点火成功');
       room.emergency = null;

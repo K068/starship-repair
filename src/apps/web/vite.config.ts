@@ -11,6 +11,7 @@ export default defineConfig({
         ws: true,
         changeOrigin: true,
       },
+      '/lanips': 'http://localhost:3001',
       '/health': {
         target: 'http://localhost:3001',
         changeOrigin: true,

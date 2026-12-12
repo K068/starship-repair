@@ -29,7 +29,7 @@ export function Lobby({
   const self = view.players.find((p) => p.clientId === clientId) ?? null;
   const full = view.players.length >= 3;
   const missing = Math.max(0, 3 - view.players.length);
-  const allReady = view.players.every((p) => p.isReady);
+  const allReady = view.players.every((p) => p.isReady && (p.isConnected || p.isBot));
   const [showRules, setShowRules] = useState(false);
   const [showQR, setShowQR] = useState(false);
 
