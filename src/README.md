@@ -98,8 +98,8 @@ pnpm dev
 
 浏览器测试额外需要 Python 3.10+、Python Playwright 与 Chromium。按本机路径替换 `/usr/bin/chromium`。详细命令与测量边界见[验证报告](docs/V3.0性能与测试.md)。
 
-### GitHub Pages 单人试玩
+### GitHub Pages 单人完整航行
 
-在装好依赖的 `src/apps/web` 目录运行 `pnpm exec vite build --config vite.trial.config.mjs`，将 `../../dist/trial/trial.html` 重命名为 `index.html`，连同同目录资源、根目录 LICENSE 和空文件 .nojekyll 发布到 gh-pages 分支根目录。main 的更新不会自动同步到试玩页。
+在 src 目录安装依赖并运行 `pnpm build:shared`，再在 `apps/web` 下运行 `pnpm exec vite build --config vite.trial.config.mjs`。将生成的 `src/dist/trial/` 内容（含 .nojekyll）发布到 gh-pages 分支根目录。main 的更新不会自动同步到网页版。
 
-试玩入口 `src/trial.tsx` 复用 TrainingPanel 和共享训练步骤，在浏览器内切换岗位并模拟另外两名船员点火，无需房间服务或麦克风。
+单人入口 `apps/web/src/trial.tsx` 复用正式游戏界面。独立构建将网络模块替换为 `localGame.ts`，在浏览器中运行 GameEngine、RoomManager 和两个电脑船员。手册员需匹配雷达线索发送指令，操作手通过屏幕获取口令，雷达员长按通报。刷新页面会结束当前航行。多人版本仍按原流程启动。

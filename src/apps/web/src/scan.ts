@@ -1,3 +1,4 @@
+import { solo } from './solo.ts';
 /**
  * 扫码进房支持。
  *
@@ -92,6 +93,7 @@ export function joinURL(roomId: string): string {
 
 /** 从地址栏读房间号（?room=AB12）。读不到返回空串。 */
 export function roomIdFromURL(): string {
+  if (solo) return '';
   try {
     const raw = new URLSearchParams(location.search).get('room') || '';
     return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);

@@ -1,3 +1,4 @@
+import { solo, type SoloFields } from './solo.ts';
 import { RoutePanel } from './Route.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -71,7 +72,7 @@ function SoundSettings({ muted }: { muted: boolean }) {
           <button className="btn sm ghost" onClick={() => change(defaultMix)}>恢复默认</button>
         </div>
         <div className="tiny" style={{ marginTop: 8 }}>
-          {muted ? '游戏已静音，打开声音后可试听' : '仅调整本机游戏声音，不影响队友语音'}
+          {muted ? '游戏已静音，打开声音后可试听' : solo ? '调整音乐和操作音效' : '仅调整本机游戏声音，不影响队友语音'}
         </div>
       </div>
     </details>
@@ -80,7 +81,7 @@ function SoundSettings({ muted }: { muted: boolean }) {
 
 const STORAGE_CLIENT_ID = 'starship_client_id';
 const STORAGE_NAME = 'starship_player_name';
-const STORAGE_ROOM_ID = 'starship_room_id';
+const STORAGE_ROOM_ID = solo ? 'starship_solo_room' : 'starship_room_id';
 
 function getOrCreateClientId(): string {
   const existing = sessionStorage.getItem(STORAGE_CLIENT_ID);
@@ -105,14 +106,14 @@ export default function App() {
   );
   const [connected, setConnected] = useState(false);
   const [joined, setJoined] = useState(false);
-  const [view, setView] = useState<ClientRoomView | null>(null);
+  const [view, setView] = useState<(ClientRoomView & SoloFields) | null>(null);
   const [stale, setStale] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [shake, setShake] = useState<'' | 'shake' | 'shake2'>('');
   const [autoJoinRoomId, setAutoJoinRoomId] = useState<string>(() => roomIdFromURL());
   /* 门户页：主机进来先看规则和二维码，点按钮才进大厅；扫码进来的人直接进玩家界面 */
   const [showPortal, setShowPortal] = useState<boolean>(
-    () => !roomIdFromURL() && !sessionStorage.getItem(STORAGE_ROOM_ID),
+    () => !solo && !roomIdFromURL() && !sessionStorage.getItem(STORAGE_ROOM_ID),
   );
   const leavingRef = useRef(false);
   const [joinFailed, setJoinFailed] = useState(false);
@@ -195,7 +196,7 @@ export default function App() {
       if (!sessionStorage.getItem(STORAGE_ROOM_ID) && !roomIdFromURL()) {
         autoCreatedRef.current = false;
         setJoinFailed(false);
-        setShowPortal(true);
+        setShowPortal(!solo);
       }
       // An explicit invitation takes priority over the previous session.
       if (roomIdFromURL()) {
@@ -217,7 +218,7 @@ export default function App() {
       setConnected(false);
       setJoined(false);
       // 断线后语音频道也要退，否则重连回来会挂着旧房间的音频
-      void leaveVoice();
+      if (!solo) void leaveVoice();
     });
 
     socket.on(SOCKET_EVENTS.ROOM_JOINED, ({ roomId }) => {
@@ -323,7 +324,7 @@ export default function App() {
       socket.off(SOCKET_EVENTS.GAME_STATE_PATCH);
       socket.off(SOCKET_EVENTS.GAME_SFX_TRIGGER);
       socket.off(SOCKET_EVENTS.GAME_ERROR);
-      void leaveVoice();
+      if (!solo) void leaveVoice();
     };
   }, [clientId]);
 
@@ -340,7 +341,7 @@ export default function App() {
     if (socket?.connected) (socket.emit as unknown as EmitFn)(event, payload);
   }, []);
 
-  const voiceRoom = connected && joined && !showPortal ? view?.roomId : undefined;
+  const voiceRoom = !solo && connected && joined && !showPortal ? view?.roomId : undefined;
   useEffect(() => {
     if (!voiceRoom || !socketRef.current) return;
     joinVoice(socketRef.current, voiceRoom);
@@ -459,7 +460,7 @@ export default function App() {
       crit={crit}
       win={view?.phase === 'RESULT' && !!view.result?.victory}
       shake={shake}
-      overlay={<VoiceButton />}
+      overlay={!solo && <VoiceButton />}
     >
       {/* 顶栏 */}
       {view && !showPortal ? (
@@ -475,7 +476,7 @@ export default function App() {
           }
           tags={
             <>
-              <span className="tag mono">{view.roomId}</span>
+              <span className="tag mono">{solo ? '单人航行' : view.roomId}</span>
               {playing && (
                 <span ref={hullTag} aria-label={`船体 ${view.shipHealth}% 电力 ${view.sharedPower}%`} className={view.shipHealth <= 30 ? 'tag red' : view.shipHealth <= 60 ? 'tag hl' : 'tag'}>
                   {view.shipHealth <= 30 ? '危急' : view.shipHealth <= 60 ? '受损' : '船体'} {Math.round(view.shipHealth)}% · 电力 {Math.round(view.sharedPower)}%
@@ -485,7 +486,7 @@ export default function App() {
                 <span className="tag red">{view.activeDisrupt.label}</span>
               )}
               {!connected && <span className="tag red">正在重连</span>}
-              {playing && stale && connected && <span className="tag red">连接不稳定</span>}
+              {!solo && playing && stale && connected && <span className="tag red">连接不稳定</span>}
             </>
           }
         />
@@ -515,7 +516,7 @@ export default function App() {
           <button type="button" className="btn" disabled={!connected} onClick={() => {
             setErrorMsg(null);
             setJoinFailed(false);
-            setShowPortal(true);
+            setShowPortal(!solo);
             emit(SOCKET_EVENTS.ROOM_CREATE, { clientId, playerName: playerNameRef.current.trim() || '船长' });
           }}>返回首页 · 重新建房或加入</button>
         </div>
@@ -530,7 +531,7 @@ export default function App() {
       )}
 
       {/* 门户页：规则 + 二维码。主机停在这里，队友扫码直接进下面的玩家界面 */}
-      {view && showPortal && view.phase === 'LOBBY' && (
+      {!solo && view && showPortal && view.phase === 'LOBBY' && (
         <Portal
           view={view}
           connected={connected}
@@ -572,7 +573,7 @@ export default function App() {
 
       {/* 赛前简报：所有人读过再开局，最多 3 秒 */}
       {view?.training && !showPortal && (
-        <TrainingPanel view={view} key={view.training.id + view.training.step}
+        <TrainingPanel solo={solo} view={view} key={view.training.id + view.training.step}
           send={action => send(SOCKET_EVENTS.TRAIN, { action, id: view.training?.id, step: view.training?.step })} />
       )}
       {view && !showPortal && !view.training && view.phase === 'BRIEFING' && (
@@ -616,6 +617,9 @@ export default function App() {
         }} />
       )}
 
+      {solo && playing && view && view.orders && (
+        <div className="screen strong small" role="status">{view.orders}</div>
+      )}
       {/* 对局：三端各自的主界面 */}
       {view && !showPortal && playing && view.selfRole === 'radar' && (
         <RadarEnd
@@ -648,6 +652,7 @@ export default function App() {
       {view && !showPortal && playing && view.selfRole === 'manual' && (
         <ManualEnd
           view={view}
+          transmit={view.transmit ? rule => { setErrorMsg(null); view.transmit?.(rule); } : undefined}
           onCrank={crank}
           onEmergencyHoldStart={emergencyHoldStart}
           onEmergencyHoldEnd={emergencyHoldEnd}
@@ -669,16 +674,16 @@ export default function App() {
               rotateRoles: true, quick,
             })
           }
-          onLeave={exitToPortal}
+          onLeave={solo ? () => send(SOCKET_EVENTS.ROOM_REMATCH, { rotateRoles: false }) : exitToPortal}
         />
       )}
 
       {/* 底部工具：margin-top:auto 把它压到外壳底部。结算页已有「返回大厅」，不重复放。 */}
       {view && !showPortal && view.phase !== 'RESULT' && (
         <div className="row" style={{ justifyContent: 'center', gap: 8, marginTop: 'auto' }}>
-          <button type="button" className="btn sm ghost" disabled={!connected || view.phase !== 'LOBBY'} onClick={exitToPortal}>
+          {!solo && <button type="button" className="btn sm ghost" disabled={!connected || view.phase !== 'LOBBY'} onClick={exitToPortal}>
             退出房间
-          </button>
+          </button>}
           <button
             type="button"
             className="btn sm ghost"

@@ -1,3 +1,4 @@
+import { solo } from '../solo.ts';
 import { useState } from 'react';
 import { ALL_ROLES, DIFFICULTIES, type Difficulty, type ClientRoomView, type PlayerRole } from '@starship/shared';
 import { ROLE_META } from '../meta.ts';
@@ -42,10 +43,15 @@ export function Lobby({
       <div className="plate">
         <div className="row between">
           <div>
+            {solo ? <>
+              <strong>星际破船抢修队</strong>
+              <div className="tiny muted">选一个岗位，另两席由电脑接手。首次推荐操作手，按船员口令抢修。</div>
+            </> : <>
             <div className="tiny muted">房间号</div>
             <div className="no" style={{ fontSize: 26 }}>
               {view.roomId}
             </div>
+            </>}
           </div>
           <span className="tag role">{ROLE_META[view.selfRole].title}</span>
         </div>
@@ -69,6 +75,7 @@ export function Lobby({
       </Modal>
 
       {/* 二维码：给还没进来的人扫。默认收起，别把「准备就绪」挤到屏幕外 */}
+      {!solo && <>
       <div className="plate">
         <button type="button" className="btn sm ghost block" onClick={() => setShowQR((v) => !v)}>
           {showQR ? '收起二维码' : '👥 邀请队友扫码'}
@@ -89,6 +96,7 @@ export function Lobby({
           </>
         )}
       </div>
+      </>}
 
       {/* 角色切换 */}
       <div className="plate">
@@ -119,7 +127,7 @@ export function Lobby({
                       ? '当前角色'
                       : occupant
                         ? occupant.isBot
-                          ? `与 ${occupant.name} 互换`
+                          ? solo ? '选择岗位' : `与 ${occupant.name} 互换`
                           : `被 ${occupant.name} 占用`
                         : '空闲可选'}
                   </span>
@@ -134,6 +142,7 @@ export function Lobby({
       </div>
 
       {/* 船员列表 */}
+      {!solo && <>
       <div className="plate">
         <div className="strong small" style={{ marginBottom: 6 }}>
           船员（{view.players.length}/3）
@@ -159,6 +168,7 @@ export function Lobby({
           ))}
         </div>
       </div>
+      </>}
 
       <div className="plate col" style={{ gap: 8 }}>
         <div className="row between">
@@ -177,13 +187,14 @@ export function Lobby({
         <div className="small">{mode.duration} 秒 · 最多 {mode.cap} 处故障 · 按错扣 {mode.damage}% 船体</div>
         <div className="tiny muted">
           {{easy: '手册可靠，抢修时间更充裕', standard: '手册偶尔被篡改，注意雷达员纠正', crazy: '手册频繁被篡改，多处故障同时抢修'}[view.difficulty]}
-          {isHost && '。练习时空位由 AI 临时接手。'}
+          {!solo && isHost && '。练习时空位由 AI 临时接手。'}
         </div>
       </div>
 
       {/* 操作 */}
       <div className="plate">
         <div className="row wrap" style={{ gap: 8 }}>
+      {!solo && <>
           <button
             type="button"
             className={`btn ${self?.isReady ? 'ghost' : 'green'} grow`}
@@ -191,8 +202,10 @@ export function Lobby({
           >
             {self?.isReady ? '取消准备' : '✅ 准备'}
           </button>
+      </>}
           {isHost && (
             <>
+      {!solo && <>
               <button type="button" className="btn sm ghost" disabled={full} onClick={onAddBot}>
                 🤖 加 AI
               </button>
@@ -204,9 +217,10 @@ export function Lobby({
               >
                 − 移除 AI
               </button>
-              <button type="button" className="btn block" disabled={!full || !allReady} onClick={onStart}>
+      </>}
+              <button type="button" className="btn block" disabled={!full || (!solo && !allReady)} onClick={onStart}>
                 🚀 点火起飞（{mode.duration} 秒）
-                {!full ? `· 还差 ${missing} 人` : !allReady ? '· 还有人没准备' : ''}
+                {!full ? `· 还差 ${missing} 人` : !solo && !allReady ? '· 还有人没准备' : ''}
               </button>
             </>
           )}

@@ -16,6 +16,7 @@ import {
 } from './ruleGenerator.js';
 
 export interface BotSimulatorOptions {
+  canOperate?: (room: RoomState, crisisId: string) => boolean;
   timeScale?: number;
   mistakeProbability?: number;
 }
@@ -37,6 +38,7 @@ interface BotRoomTracker {
 }
 
 export class BotSimulator {
+  private readonly canOperate: BotSimulatorOptions['canOperate'];
   private readonly trackers = new Map<string, BotRoomTracker>();
   private readonly timeScale: number;
   private readonly mistakeProbability: number;
@@ -51,6 +53,7 @@ export class BotSimulator {
     ) => void,
     options: BotSimulatorOptions = {},
   ) {
+    this.canOperate = options.canOperate;
     const rawScale = options.timeScale ?? 1;
     this.timeScale = Number.isFinite(rawScale) ? Math.min(20, Math.max(1, rawScale)) : 1;
     this.mistakeProbability = options.mistakeProbability ?? 0.15;
@@ -318,7 +321,7 @@ export class BotSimulator {
 
         // 2. Do the next step of a fault the handbook has read out. The operator
             //    bot has no other way to learn a step: it does what it is told.
-        if (primarySeq && primarySeq.reported) {
+        if (primarySeq && primarySeq.reported && this.canOperate?.(room, primarySeq.crisisId) !== false) {
           const stepKey = `${primarySeq.crisisId}:${primarySeq.currentStepIndex}`;
           if (tracker.scheduledOperatorStepKey !== stepKey) {
             tracker.scheduledOperatorStepKey = stepKey;

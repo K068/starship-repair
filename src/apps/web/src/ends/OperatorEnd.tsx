@@ -1,3 +1,4 @@
+import { solo } from '../solo.ts';
 import '../styles/hardware.css';
 import { memo, useMemo, useState, type CSSProperties } from 'react';
 import { DIFFICULTIES } from '@starship/shared';
@@ -72,7 +73,7 @@ export function OperatorEnd({
             </span>
           </div>
           <div className="small" style={{ margin: '7px 0' }}>
-            {cal.inZone ? '✅ 已在目标区间，保持' : '未在目标区间，听 A 指挥'}
+            {cal.inZone ? '✅ 已在目标区间，保持' : solo ? '按校准提示调节' : '未在目标区间，听 A 指挥'}
           </div>
           <div className="bar green">
             <i style={{ transform: `scaleX(${Math.max(0, Math.min(1, cal.progress))})` }} />
@@ -119,7 +120,7 @@ export function OperatorEnd({
       {/* The console: one molded panel with three different hardware zones */}
       <div className="panelbox grow">
         <div className="opmeta">
-          <span>操作台 · 听 C 的口令再动手</span>
+          <span>操作台 · {solo ? '按上方口令操作' : '听 C 的口令再动手'}</span>
           <span>面板 V{view.panelLayoutVersion}</span>
         </div>
         <div className="opgrid">

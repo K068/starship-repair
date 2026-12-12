@@ -110,9 +110,9 @@ export function TrainingPanel({ view, send, solo = false }: { solo?: boolean; vi
           </button>
         )}
         <button className="btn ghost" onClick={() => send('exit')}>
-          {solo ? '重新试玩' : t.completed ? '完成练习，返回房间' : '全队跳过练习'}
+          {solo ? '返回大厅' : t.completed ? '完成练习，返回房间' : '全队跳过练习'}
         </button>
-        <div className="tiny muted">{solo ? '单人试玩 · 三人联机和语音请使用完整版' : '练习不计战绩 · 2 分钟后自动返回房间'}</div>
+        <div className="tiny muted">{solo ? '练习结束后，回大厅点「点火起飞」开始完整航行' : '练习不计战绩 · 2 分钟后自动返回房间'}</div>
       </div>
     </>
   );

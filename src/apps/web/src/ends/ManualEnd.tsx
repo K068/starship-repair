@@ -19,6 +19,7 @@ import {
 import { playLocal } from '../audio.ts';
 
 interface Props {
+  transmit?: (ruleId: string) => void;
   view: ClientRoomView;
   onCrank: () => void;
   onEmergencyHoldStart: () => void;
@@ -45,7 +46,7 @@ const CATEGORIES: ManualCategory[] = ['engine', 'life_support', 'circuit'];
  * unnecessary. A names the cue; C finds the line and reads it to B.
  */
 export function ManualEnd({
-  view,
+  view, transmit,
   onCrank,
   onEmergencyHoldStart,
   onEmergencyHoldEnd,
@@ -100,7 +101,7 @@ export function ManualEnd({
         <div className="book" ref={book} inert={blackedOut}>
           <div className="manual-list">
             {rules.map((rule) => (
-              <RuleLine key={rule.ruleId} rule={rule} />
+              <RuleLine key={rule.ruleId} rule={rule} transmit={transmit} />
             ))}
           </div>
           <div className="pg">
@@ -133,7 +134,7 @@ export function ManualEnd({
 }
 
 /** One plain handbook entry. No active markers, no progress, no call signs. */
-const RuleLine = memo(function RuleLine({ rule }: { rule: ClientManualRule }) {
+const RuleLine = memo(function RuleLine({ rule, transmit }: { rule: ClientManualRule; transmit?: Props['transmit'] }) {
   return (
     <div className="manual-rule">
       <div className="mhead">
@@ -148,6 +149,7 @@ const RuleLine = memo(function RuleLine({ rule }: { rule: ClientManualRule }) {
           {CUE_COLOR_LABEL[rule.visualCue.waveColor]}
           {CUE_ICON_LABEL[rule.visualCue.icon]}
         </span>
+        {transmit && <button className="btn sm" onClick={() => transmit(rule.ruleId)}>发送指令</button>}
       </div>
 
       {rule.condition ? (

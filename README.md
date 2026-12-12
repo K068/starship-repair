@@ -3,7 +3,7 @@
 ![从粉色圆环到绿色按键，线索穿过三块屏幕](product/ui-wireframes/cover.svg)
 
 <p align="center"><b>3 人协作　·　90–150 秒一局　·　扫码加入　·　网页实时语音</b></p>
-<p align="center"><a href="https://k068.github.io/starship-repair/"><b>▶ 在线试玩 · 一个人轮流体验三个岗位</b></a>　无需安装，三人联机与语音请下载完整版。</p>
+<p align="center"><a href="https://k068.github.io/starship-repair/"><b>▶ 直接开玩 · 单人完整航行</b></a>　无需安装，另两岗由电脑接手。三人联机与语音请下载运行包。</p>
 <p align="center"><a href="https://github.com/K068/starship-repair/raw/e3291636161c42052ba41e4b4d138842d3faec4b/starship-repair-v3.0.0.zip"><b>下载可运行包 · 2.4 MB</b></a>　｜　<a href="product/README.md">产品需求</a>　｜　<a href="product/user-flow.md">用户流程</a>　｜　<a href="src/README.md">技术实现</a>　｜　<a href="src/docs/V3.0性能与测试.md">测试报告</a></p>
 
 ## “粉色圆环！”　“我这儿根本没有粉色键！”
@@ -39,7 +39,7 @@
 
 ## 评委试玩路线
 
-**一个人也能体验。** 启动后进入大厅，先点「30 秒新手练习」。回到大厅选「新手」，点两次「加 AI」，准备后点「点火起飞」。
+**一个人也能体验。** [打开网页版](https://k068.github.io/starship-repair/)，选「疯狂操作手」和「新手」，点「点火起飞」。看到船员口令后，按颜色和动作操作。下一局可以换岗，亲自通报故障或查手册发送指令。
 
 **三个人推荐同桌玩。** 两名队友扫码加入，各选一个岗位，先别互看屏幕。全员准备后由房主开局。异地组队可以用网页语音，手机开麦需要 HTTPS。
 
