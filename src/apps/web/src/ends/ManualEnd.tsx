@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   type ClientManualRule,
   type ClientRoomView,
@@ -59,6 +59,7 @@ export function ManualEnd({
   );
   const blackedOut = view.isManualBlackout;
   const inGame = view.phase === 'PLAYING';
+  const book = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<ManualCategory>('engine');
 
   const rules = view.manualRules.filter((rule) => rule.category === page);
@@ -79,10 +80,12 @@ export function ManualEnd({
         {CATEGORIES.map((category) => (
           <button
             key={category}
+            aria-pressed={page === category}
             type="button"
             className={`btn sm grow${page === category ? '' : ' ghost'}`}
             onClick={() => {
               if (page !== category) {
+                book.current?.scrollTo(0, 0);
                 setPage(category);
                 playLocal('flip');
               }
@@ -94,7 +97,7 @@ export function ManualEnd({
       </div>
 
       <div className="plate grow bookwrap">
-        <div className="book">
+        <div className="book" ref={book} inert={blackedOut}>
           <div className="manual-list">
             {rules.map((rule) => (
               <RuleLine key={rule.ruleId} rule={rule} />

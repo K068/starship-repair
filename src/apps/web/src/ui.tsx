@@ -100,6 +100,15 @@ export function Gauge({ label, value, danger = 80 }: GaugeProps) {
 /* ───────── 应急指令面板 ─────────
    中途的泄压 / 抢修 / 解码指令，以及最后的曲速点火，都走这块面板。
    谁该动手由服务端指定：按铃、连点、读口令或输密码，其他人只能盯进度。 */
+function CodeMark({ color }: { color: ControlColor }) {
+  return (
+    <span style={{ display: 'grid', placeItems: 'center', height: '100%', color: 'white',
+      textShadow: '0 1px 3px black, 0 0 3px black', fontStyle: 'normal', fontWeight: 900 }}>
+      {COLOR_LABEL[color][0]}
+    </span>
+  );
+}
+
 export function EmergencyPanel({
   view,
   onHoldStart,
@@ -129,11 +138,15 @@ export function EmergencyPanel({
   const isTarget = event.targetRole === self;
   const codeLength = event.code?.length ?? (event.kind === 'IGNITION' ? 4 : 3);
 
+  const duty = asHold
+    ? event.kind === 'IGNITION' ? '全员' : ROLE_META[event.targetRole!].code
+    : event.kind === 'TAPS' ? ROLE_META[event.targetRole!].code
+    : `${ROLE_META[event.holderRole!].code} 念 · ${ROLE_META[event.entererRole!].code} 输`;
   const title =
     event.kind === 'IGNITION'
       ? event.stage === 'code'
-        ? '曲速点火 · 输入密码'
-        : '曲速点火 · 全员按住'
+        ? '点火密钥'
+        : '点火长按'
       : event.kind === 'HOLD'
         ? '应急泄压'
         : event.kind === 'TAPS'
@@ -143,14 +156,17 @@ export function EmergencyPanel({
   return (
     <div className={`emgpanel${urgent ? ' urgent' : ''}${holding ? ' held' : ''}`}>
       <div className="row between">
-        <span className="strong small">🚨 {title}</span>
+        <span className="strong small">🚨 {title} · {duty}</span>
         <span className={`tag${urgent ? ' red' : ''}`}>{left.toFixed(1)}s</span>
       </div>
 
       {/* HOLD / 点火按住 */}
-      {asHold ? (
+      {asHold && (isTarget || event.kind === 'IGNITION') ? (
         <HoldButton
-          label={event.kind === 'IGNITION' ? '按住点火' : '按住应急阀'}
+          label={holding
+            ? event.kind === 'IGNITION' && view.players.some(p => !p.isHoldingEmergency)
+              ? '别松手，等队友' : `保持 ${Math.round(event.progress * 100)}%`
+            : event.kind === 'IGNITION' ? '按住点火 2 秒' : '按住应急阀 2 秒'}
           active={isTarget || event.kind === 'IGNITION'}
           down={holding}
           onPress={onHoldStart}
@@ -165,7 +181,7 @@ export function EmergencyPanel({
             type="button"
             className="btn red block bigtap"
             onClick={() => {
-              playLocal('ui');
+              playLocal('pump');
               onTap();
             }}
           >
@@ -181,7 +197,7 @@ export function EmergencyPanel({
             <>
               <div className="codebar">
                 {(event.code ?? []).map((color, index) => (
-                  <i key={index} style={{ background: COLOR_HEX[color] }} title={COLOR_LABEL[color]} />
+                  <i key={index} style={{ background: COLOR_HEX[color] }} title={COLOR_LABEL[color]}><CodeMark color={color} /></i>
                 ))}
               </div>
               {event.codeAnnounced ? (
@@ -204,7 +220,7 @@ export function EmergencyPanel({
                       key={index}
                       className={color ? '' : 'blank'}
                       style={color ? { background: COLOR_HEX[color] } : undefined}
-                    />
+                    >{color && <CodeMark color={color} />}</i>
                   );
                 })}
               </div>
@@ -218,10 +234,10 @@ export function EmergencyPanel({
                       style={{ background: COLOR_HEX[color] }}
                       aria-label={COLOR_LABEL[color]}
                       onClick={() => {
-                        playLocal('ui');
+                        playLocal('code');
                         onCodeInput(color);
                       }}
-                    />
+                    ><CodeMark color={color} /></button>
                   ))}
                 </div>
               ) : (
@@ -230,7 +246,7 @@ export function EmergencyPanel({
             </>
           ) : (
             <div className="tiny muted center">
-              {roleName(event.holderRole)} 读，{roleName(event.entererRole)} 输
+              继续处理故障，无需输入
             </div>
           )}
         </div>
@@ -304,9 +320,25 @@ function HoldButton({
   return (
     <div
       className={`holdbtn${active ? '' : ' off'}${down ? ' down' : ''}`}
-      onPointerDown={press}
+      role="button"
+      aria-disabled={!active}
+      aria-pressed={down}
+      tabIndex={active ? 0 : -1}
+      onKeyDown={e => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          if (!e.repeat) press();
+        }
+      }}
+      onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') release(); }}
+      onBlur={release}
+      onPointerDown={e => {
+        if (!e.isPrimary || e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        press();
+      }}
       onPointerUp={release}
-      onPointerLeave={release}
+      onLostPointerCapture={release}
       onPointerCancel={release}
       style={{ touchAction: 'none' }}
     >

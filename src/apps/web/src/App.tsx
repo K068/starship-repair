@@ -89,9 +89,9 @@ export default function App() {
   useEffect(() => {
     if (!view) return;
     const mode = view.phase === 'LOBBY' ? 'lobby' : view.phase === 'RESULT' ? 'result' : 'play';
-    setBgmMode(mode);
-    startBgm(mode);
-  }, [view?.phase]);
+    setBgmMode(mode, view.act, view.shipHealth, view.emergency?.kind, view.result?.victory);
+    startBgm();
+  }, [view?.phase, view?.act, view?.shipHealth, view?.emergency?.kind, view?.result?.victory]);
 
   useEffect(() => {
     sessionStorage.setItem(STORAGE_NAME, playerName);
@@ -382,9 +382,9 @@ export default function App() {
   };
   const operate = (controlId: string, actionType: string) =>
     send(SOCKET_EVENTS.GAME_OPERATE_CONTROL, { controlId, actionType });
-  const denoise = () => send(SOCKET_EVENTS.GAME_RADAR_DENOISE, {});
-  const stabilize = () => send(SOCKET_EVENTS.GAME_RADAR_STABILIZE, {});
-  const crank = () => send(SOCKET_EVENTS.GAME_MANUAL_CRANK, {});
+  const denoise = () => { playLocal('purge'); send(SOCKET_EVENTS.GAME_RADAR_DENOISE, {}); };
+  const stabilize = () => { playLocal('power'); send(SOCKET_EVENTS.GAME_RADAR_STABILIZE, {}); };
+  const crank = () => { playLocal('ratchet'); send(SOCKET_EVENTS.GAME_MANUAL_CRANK, {}); };
   const calibrate = (delta: number) => send(SOCKET_EVENTS.GAME_CALIBRATE_ADJUST, { delta });
   const emergencyHoldStart = () => send(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_START, {});
   const emergencyHoldEnd = () => send(SOCKET_EVENTS.GAME_EMERGENCY_HOLD_END, {});
@@ -392,8 +392,8 @@ export default function App() {
   const emergencyCodeInput = (color: ControlColor) =>
     send(SOCKET_EVENTS.GAME_EMERGENCY_CODE_INPUT, { color });
   const emergencyAnnounce = () => send(SOCKET_EVENTS.GAME_EMERGENCY_ANNOUNCE_CODE, {});
-  const radarReport = (crisisId: string) => send(SOCKET_EVENTS.GAME_RADAR_REPORT, { crisisId });
-  const radarCorrect = (crisisId: string) => send(SOCKET_EVENTS.GAME_RADAR_CORRECTION, { crisisId });
+  const radarReport = (crisisId: string) => { playLocal('report'); send(SOCKET_EVENTS.GAME_RADAR_REPORT, { crisisId }); };
+  const radarCorrect = (crisisId: string) => { playLocal('correct'); send(SOCKET_EVENTS.GAME_RADAR_CORRECTION, { crisisId }); };
   const dismissBriefing = () => send(SOCKET_EVENTS.ROOM_DISMISS_BRIEFING, {});
 
   const [muted, setMutedState] = useState(false);
@@ -403,7 +403,7 @@ export default function App() {
     setMuted(next);
     if (!next) {
       setWantBgm(true);
-      startBgm(view?.phase === 'LOBBY' ? 'lobby' : view?.phase === 'RESULT' ? 'result' : 'play');
+      startBgm();
     }
   };
 
@@ -420,6 +420,20 @@ export default function App() {
     const timer = window.setInterval(() => setNowTick(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, [playing]);
+
+  const hullTag = useRef<HTMLSpanElement>(null);
+  const lastHull = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const before = lastHull.current;
+    const hp = playing ? view?.shipHealth : undefined;
+    lastHull.current = hp;
+    if (hp === undefined || before === undefined || hp === before ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    hullTag.current?.animate?.([
+      { backgroundColor: hp < before ? 'var(--red)' : 'var(--green)', color: '#fff' },
+      {},
+    ], { duration: 550, easing: 'ease-out' });
+  }, [playing, view?.shipHealth]);
 
   const crit =
     !!view &&
@@ -450,8 +464,8 @@ export default function App() {
             <>
               <span className="tag mono">{view.roomId}</span>
               {playing && (
-                <span className="tag">
-                  船体 {Math.round(view.shipHealth)}% · 电力 {Math.round(view.sharedPower)}%
+                <span ref={hullTag} aria-label={`船体 ${view.shipHealth}% 电力 ${view.sharedPower}%`} className={view.shipHealth <= 30 ? 'tag red' : view.shipHealth <= 60 ? 'tag hl' : 'tag'}>
+                  {view.shipHealth <= 30 ? '危急' : view.shipHealth <= 60 ? '受损' : '船体'} {Math.round(view.shipHealth)}% · 电力 {Math.round(view.sharedPower)}%
                 </span>
               )}
               {view.activeDisrupt && view.phase === 'PLAYING' && (

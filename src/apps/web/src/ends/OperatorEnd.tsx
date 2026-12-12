@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import type { ClientRoomView, ControlColor, ControlItem, ControlType } from '@starship/shared';
 import { EmergencyPanel } from '../ui.tsx';
-import { COLOR_HEX, remainSec } from '../meta.ts';
+import { COLOR_LABEL, COLOR_HEX, remainSec } from '../meta.ts';
 import { playLocal } from '../audio.ts';
 
 interface Props {
@@ -81,7 +81,7 @@ export function OperatorEnd({
               type="button"
               className="btn ghost grow"
               disabled={!inGame}
-              onPointerDown={() => {
+              onClick={() => {
                 playLocal('lever');
                 onCalibrate(-5);
               }}
@@ -92,7 +92,7 @@ export function OperatorEnd({
               type="button"
               className="btn ghost grow"
               disabled={!inGame}
-              onPointerDown={() => {
+              onClick={() => {
                 playLocal('lever');
                 onCalibrate(5);
               }}
@@ -111,7 +111,7 @@ export function OperatorEnd({
         {feedbackFresh && feedback
           ? feedback.correct
             ? `✅ ${feedback.callSign} 第 ${feedback.stepIndex}/${feedback.totalSteps} 步正确`
-            : `❌ 操作错误 · 电力 -${doubleCost ? 45 : 25}%`
+            : `❌ 操作错误 · 船体 -5% · 电力 -${doubleCost ? 40 : 20}%`
           : ''}
       </div>
 
@@ -192,7 +192,16 @@ function ControlCard({
     gridArea: area,
   } as CSSProperties;
   return (
-    <div className={`kseat ${seat}${enabled ? '' : ' off'}`} style={style}>
+    <div className={`kseat ${seat}${enabled ? '' : ' off'}`} style={style}
+      onClick={(event) => {
+        if (!enabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const part = event.currentTarget.querySelector('.kknob2, .kknob, .kface');
+        part?.animate?.(
+          [{ filter: 'brightness(1.22)', scale: '0.97' }, { scale: '1.02' }, { filter: 'brightness(1)', scale: '1' }],
+          { duration: 150, easing: 'ease-out' },
+        );
+      }}
+    >
       {control.controlType === 'button' ? (
         <ButtonKey control={control} enabled={enabled} onOperate={onOperate} />
       ) : null}
@@ -221,9 +230,9 @@ function ButtonKey({
       type="button"
       className="okey"
       disabled={!enabled}
-      aria-label="按键：点一下，或连按两下"
+      aria-label={`${COLOR_LABEL[control.color]}按键：点一下，或连按两下`}
       onClick={() => {
-        playLocal('ui');
+        playLocal('keyDown');
         onOperate(control.id, 'tap');
       }}
     >
@@ -246,7 +255,7 @@ function ToggleKey({
 }) {
   const on = control.state === 'on';
   const flip = (actionType: 'toggle_on' | 'toggle_off') => {
-    playLocal('lever');
+    playLocal(actionType === 'toggle_on' ? 'switchOn' : 'switchOff');
     onOperate(control.id, actionType);
   };
   return (
@@ -263,14 +272,16 @@ function ToggleKey({
         type="button"
         className="thalf up"
         disabled={!enabled}
-        aria-label="开关：拨到开"
+        aria-pressed={on}
+        aria-label={`${COLOR_LABEL[control.color]}开关：拨到开`}
         onClick={() => flip('toggle_on')}
       />
       <button
         type="button"
         className="thalf down"
         disabled={!enabled}
-        aria-label="开关：拨到关"
+        aria-pressed={control.state === 'off'}
+        aria-label={`${COLOR_LABEL[control.color]}开关：拨到关`}
         onClick={() => flip('toggle_off')}
       />
     </div>
@@ -289,7 +300,7 @@ function ValveKey({
 }) {
   const [angle, setAngle] = useState(0);
   const turn = (dir: -1 | 1) => {
-    playLocal('lever');
+    playLocal('ratchet');
     setAngle((prev) => prev + dir * 45);
     onOperate(control.id, dir === 1 ? 'rotate_cw' : 'rotate_ccw');
   };
@@ -307,7 +318,7 @@ function ValveKey({
         type="button"
         className="vhalf left"
         disabled={!enabled}
-        aria-label="旋钮：逆时针转"
+        aria-label={`${COLOR_LABEL[control.color]}旋钮：逆时针转`}
         onClick={() => turn(-1)}
       >
         ↺
@@ -316,7 +327,7 @@ function ValveKey({
         type="button"
         className="vhalf right"
         disabled={!enabled}
-        aria-label="旋钮：顺时针转"
+        aria-label={`${COLOR_LABEL[control.color]}旋钮：顺时针转`}
         onClick={() => turn(1)}
       >
         ↻

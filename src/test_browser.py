@@ -42,6 +42,25 @@ class Repair(BrowserTest):
         button(p,"✅ 准备").wait_for()
         return p, p.evaluate("sessionStorage.getItem('starship_room_id')")
 
+    def test_music(self):
+        """Music follows the act, survives mute and backs off during emergencies."""
+        p, _ = self.host()
+        state = "window.__audioDebug.state()"
+        self.assertEqual(p.evaluate(state)["scene"], "lobby")
+        for act in range(1, 5):
+            p.evaluate("act => window.__audioDebug.setBgmMode('play', act, 80)", act)
+            self.assertEqual(p.evaluate(state)["scene"], f"act{act}")
+        for hp, low in [(30, True), (34, True), (36, False)]:
+            p.evaluate("hp => window.__audioDebug.setBgmMode('play', 4, hp)", hp)
+            self.assertEqual(p.evaluate(state)["danger"], low)
+        p.evaluate("window.__audioDebug.setBgmMode('play',4,25,'IGNITION')")
+        button(p, "🔊 声音").click()
+        p.wait_for_function("window.__audioDebug.debugBuses().master.gain.value < .01")
+        button(p, "🔇 静音").click()
+        p.wait_for_function("window.__audioDebug.debugBuses().master.gain.value > .99")
+        self.assertEqual(p.evaluate(state)["scene"], "warp")
+        self.assertTrue(p.evaluate(state)["emergency"])
+
     def test_three_roles(self):
         """三端开局、雷达长按通报、手册翻页与注塑控制台。"""
         host, code = self.host()
@@ -63,6 +82,14 @@ class Repair(BrowserTest):
         self.assertEqual(b.locator(".valvekey").count(), 2)
         button(c, "电路舱").click()
         self.assertGreater(c.locator(".manual-rule").count(), 0)
+        self.assertEqual(button(c, "电路舱").get_attribute("aria-pressed"), "true")
+        knob = b.locator(".kknob2").first
+        b.locator(".vhalf.right").first.click()
+        self.assertIn("45deg", knob.get_attribute("style"))
+        b.locator(".vhalf.left").first.click()
+        self.assertIn("rotate(0deg)", knob.get_attribute("style"))
+        b.locator(".thalf.up").first.click()
+        b.locator('.thalf.up[aria-pressed="true"]').first.wait_for()
         for p in pages:
             self.assertFalse(button(p, "退出房间").is_enabled())
 
