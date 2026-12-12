@@ -1,4 +1,4 @@
-import { Lever } from '../Hardware.tsx';
+import '../styles/hardware.css';
 import { useState, type CSSProperties } from 'react';
 import type { ClientRoomView, ControlColor, ControlItem, ControlType } from '@starship/shared';
 import { EmergencyPanel } from '../ui.tsx';
@@ -46,7 +46,7 @@ export function OperatorEnd({
       .filter((control) => control.controlType === controlType)
       .sort((a, b) => a.position - b.position);
   const buttons = controlsOf('button');
-  const toggles = [...controlsOf('toggle'), ...controlsOf('lever')];
+  const toggles = controlsOf('toggle');
   const valves = controlsOf('valve');
   const overclock = Math.max(0, Math.min(3, view.overclockLevel));
   const hullPct = Math.max(0, Math.min(100, view.shipHealth));
@@ -129,6 +129,7 @@ export function OperatorEnd({
               control={control}
               area={`b${index + 1}`}
               seat="btnseat"
+              feedback={feedbackFresh && feedback?.controlId === control.id ? feedback : null}
               enabled={inGame}
               onOperate={onOperate}
             />
@@ -168,7 +169,7 @@ export function OperatorEnd({
       </div>
 
       <div className="tiny muted center">
-        开关点上或下 · 拉杆上下拖 · 旋钮点左逆转、点右顺转
+        开关：上半开、下半关；旋钮：左半逆时针、右半顺时针
       </div>
     </>
   );
@@ -179,11 +180,13 @@ function ControlCard({
   control,
   area,
   seat,
+  feedback,
   enabled,
   onOperate,
 }: {
   control: ControlItem;
   area: string;
+  feedback?: ClientRoomView['lastOperationFeedback'];
   seat: 'btnseat' | 'toggleseat' | 'valveseat';
   enabled: boolean;
   onOperate: (controlId: string, actionType: string) => void;
@@ -203,11 +206,8 @@ function ControlCard({
         );
       }}
     >
-      {control.controlType === 'lever' && (
-        <Lever control={control} enabled={enabled} onOperate={onOperate} />
-      )}
       {control.controlType === 'button' ? (
-        <ButtonKey control={control} enabled={enabled} onOperate={onOperate} />
+        <ButtonKey feedback={feedback} control={control} enabled={enabled} onOperate={onOperate} />
       ) : null}
       {control.controlType === 'toggle' ? (
         <ToggleKey control={control} enabled={enabled} onOperate={onOperate} />
@@ -221,10 +221,12 @@ function ControlCard({
 
 /** A solid key. Every press is a tap; two quick presses read as a double tap. */
 function ButtonKey({
+  feedback,
   control,
   enabled,
   onOperate,
 }: {
+  feedback?: ClientRoomView['lastOperationFeedback'];
   control: ControlItem;
   enabled: boolean;
   onOperate: (controlId: string, actionType: string) => void;
@@ -240,10 +242,15 @@ function ButtonKey({
         onOperate(control.id, 'tap');
       }}
     >
-      <span className="kface" aria-hidden="true">
-        <i className="pilot" />
-        <span className="stamp">{COLOR_LABEL[control.color][0]}</span>
-        <i className="ribs" />
+      <span
+        key={feedback?.feedbackId}
+        className="kface"
+        aria-hidden="true"
+        data-result={feedback ? (feedback.correct ? 'correct' : 'wrong') : undefined}
+      >
+        <span className="dish">
+          <i className="pilot" />
+        </span>
       </span>
     </button>
   );

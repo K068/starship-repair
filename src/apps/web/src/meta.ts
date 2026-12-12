@@ -44,7 +44,6 @@ export const CONTROL_TYPE_LABEL: Record<ControlType, string> = {
   button: '按键',
   toggle: '开关',
   valve: '旋钮',
-  lever: '拉杆',
 };
 
 export const COLOR_HEX: Record<ControlColor, string> = {
@@ -62,8 +61,6 @@ export const ACTION_HINT: Record<ActionType, string> = {
   toggle_off: '拨到关',
   rotate_cw: '顺时针转',
   rotate_ccw: '逆时针转',
-  lever_up: '拉到上挡',
-  lever_down: '拉到下挡',
 };
 
 /** Cipher words A says out loud. They are not the words B sees on the console. */

@@ -146,9 +146,10 @@ class Repair(BrowserTest):
         report.click(delay=1100)
         a.get_by_text("📡 已通报", exact=True).first.wait_for()
         self.assertEqual(b.locator("button.keycap").count(), 4)
-        self.assertEqual(set(b.locator(".keycap .stamp").all_text_contents()), set("红黄蓝绿"))
+        self.assertEqual(b.locator(".keycap").all_text_contents(), [""] * 4)
+        self.assertEqual(b.locator(".keycap .pilot").count(), 4)
         self.assertEqual(b.locator(".safety-key,.patch-key").count(), 0)
-        self.assertEqual(b.locator(".togglekey").count(), 1)
+        self.assertEqual(b.locator(".togglekey").count(), 2)
         self.assertEqual(b.locator(".valvekey").count(), 2)
         button(c, "电路舱").click()
         self.assertGreater(c.locator(".manual-rule").count(), 0)
@@ -167,20 +168,14 @@ class Repair(BrowserTest):
         keys = b.locator("button.keycap")
         keys.first.click()
         keys.nth(1).dblclick(delay=30)
-        for key, start, end in [(".drive-key", .8, .15), (".drive-key", .2, .88)]:
-            part = b.locator(key)
-            part.scroll_into_view_if_needed()
-            rect = part.bounding_box()
-            x = rect["x"] + rect["width"] / 2
-            for kind, fraction in [("touchStart", start), ("touchMove", end), ("touchEnd", None)]:
-                points = [] if fraction is None else [{"x": x, "y": rect["y"] + rect["height"] * fraction}]
-                cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
-            if key == ".drive-key":
-                b.locator(f'.drive-key[aria-valuenow="{2 if end < .5 else 0}"]').wait_for()
+        for direction in ["up", "down"]:
+            switch = b.locator(".togglekey").nth(1).locator(".thalf." + direction)
+            switch.tap()
+            b.locator(".togglekey").nth(1).locator(f'.thalf.{direction}[aria-pressed="true"]').wait_for()
         b.wait_for_timeout(120)
         actions = [re.search(r'"actionType":"(\w+)"', msg).group(1)
                    for msg in sent if "game:operate_control" in msg]
-        self.assertEqual(actions, ["tap", "tap", "tap", "lever_up", "lever_down"])
+        self.assertEqual(actions, ["tap", "tap", "tap", "toggle_on", "toggle_off"])
         for p in pages:
             self.assertFalse(button(p, "退出房间").is_enabled())
 

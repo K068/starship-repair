@@ -393,7 +393,6 @@ export class GameEngine {
     if (!VALID_ACTIONS_BY_CONTROL_TYPE[control.controlType].includes(actionType)) return;
 
     // A switch moves even when no fault asks for it.
-    if (control.controlType === 'lever') control.state = actionType === 'lever_up' ? 'on' : 'off';
     if (control.controlType === 'toggle') {
       control.state = actionType === 'toggle_on' ? 'on' : 'off';
     }
@@ -443,6 +442,8 @@ export class GameEngine {
     const manualPlayer = room.players.find((item) => item.role === 'manual');
     if (manualPlayer) manualPlayer.stats.manualLookups += 1;
     room.lastOperationFeedback = {
+      feedbackId: nextId('feedback'),
+      controlId: stepDone.controlId,
       crisisId: crisis.crisisId,
       callSign: crisis.callSign,
       correct: true,
@@ -497,6 +498,8 @@ export class GameEngine {
     player.stats.wrongOps += 1;
     room.comboCount = 0;
     room.lastOperationFeedback = {
+      feedbackId: nextId('feedback'),
+      controlId: control.id,
       crisisId: wrongTarget?.crisisId ?? '',
       callSign: wrongTarget?.callSign ?? 'ALPHA',
       correct: false,

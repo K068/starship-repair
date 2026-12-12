@@ -1,81 +1,40 @@
-/* Moulded keycaps keep the entire original hit area. */
-.opgrid .keycap .kface {
-  gap: 5px;
-  background: linear-gradient(160deg, #ffffff18, transparent 55%, #0001), var(--key);
+/* One-piece molded caps. The lamp responds only to a judged operation. */
+.opgrid .kseat.btnseat .keycap .kface {
+  bottom: 9px;
+  border-radius: 11px;
+  box-shadow: inset 0 3px 0 #ffffff69, inset 0 -3px 0 #0002, 0 5px 0 #0002;
+  transition: transform 155ms cubic-bezier(.2, 1.55, .5, 1);
 }
-.keycap .stamp {
-  font: 900 clamp(17px, 5.2vw, 24px)/1 var(--font-body);
-  color: #10151bba;
-  text-shadow: 0 1px #fff5;
+.opgrid .keycap:is(:active, [data-pressed]):not(:disabled) .kface {
+  transform: translateY(5px);
+  transition: transform 55ms ease-out;
 }
-.keycap .ribs {
-  width: 48%;
-  height: 5px;
-  background: repeating-linear-gradient(90deg, #0003 0 3px, transparent 3px 6px);
-  border-radius: 2px;
-  filter: drop-shadow(0 1px 0 #fff5);
+.keycap .dish {
+  position: absolute;
+  inset: 4px;
+  border-radius: 9px;
+  background: radial-gradient(ellipse at 50% 60%, #00000010 10%, transparent 78%);
+  box-shadow: inset 0 2px 4px #0002, inset 0 -2px 3px #fff3;
 }
 .keycap .pilot {
+  position: absolute;
+  top: 12%;
+  left: 32%;
   width: 36%;
-  height: 6px;
+  height: 5px;
   border-radius: 5px;
-  background: #1b2026;
-  box-shadow: inset 0 2px #0006, 0 1px #fff5;
-}
-.keycap:active .pilot, .keycap[data-pressed] .pilot {
-  background: var(--cream-hi);
-  box-shadow: 0 0 0 2px var(--ink);
-}
-
-.drive-slot, .drive-grip {
-  position: absolute;
-  border: 3px solid var(--ink);
-  box-sizing: border-box;
-}
-.okey.drive-key {
-  touch-action: none;
-  cursor: grab;
-  user-select: none;
-}
-.okey.drive-key .kface .kface {
-  transform: none;
-}
-.drive-slot {
-  height: 84%;
-  width: 30%;
-  border-radius: 16px;
   background: var(--screen-lo);
-  box-shadow:
-    inset 0 5px #0006,
-    0 2px #fff5;
+  box-shadow: inset 0 2px #0007, 0 1px #fff5;
 }
-.drive-slot::before,
-.drive-slot::after {
-  position: absolute;
-  width: 100%;
-  text-align: center;
-  color: var(--cream);
-  font: 900 10px/14px system-ui;
-  content: '▲';
+.keycap [data-result="correct"] .pilot { animation: cap-confirm 480ms ease-out; }
+@keyframes cap-confirm {
+  0%, 60% { background: #cdffae; box-shadow: 0 0 0 2px var(--ink), 0 0 6px #efffbb; }
 }
-.drive-slot::after {
-  bottom: 0;
-  content: '▼';
-}
-.drive-grip {
-  width: 94%;
-  height: 26%;
-  border-radius: 9px;
-  transform: translateY(-50%);
-  transition: top 0.11s;
-  background: repeating-linear-gradient(var(--cream) 0 4px, var(--cream-wall) 4px 6px);
-  box-shadow:
-    0 4px var(--ink),
-    inset 0 3px #fff;
-}
-@media (prefers-reduced-motion: reduce) {
-  .drive-grip {
-    transition: none;
+@media (prefers-reduced-motion: no-preference) {
+  .keycap [data-result="wrong"] { animation: cap-error 200ms ease-in-out; }
+  @keyframes cap-error {
+    25%, 75% { translate: -3px 0; }
+    50% { translate: 3px 0; }
   }
 }
 .relay-game svg {
