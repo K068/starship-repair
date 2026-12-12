@@ -1,55 +1,43 @@
-/* Only the moving parts inside V4 seats and the relay tray. */
-.guard-cap,
-.patch-hole,
-.drive-slot,
-.drive-grip,
-.patch-tip,
-.patch-wire,
-.guard-lid {
+/* Moulded keycaps keep the entire original hit area. */
+.opgrid .keycap .kface {
+  gap: 5px;
+  background: linear-gradient(160deg, #ffffff18, transparent 55%, #0001), var(--key);
+}
+.keycap .stamp {
+  font: 900 clamp(17px, 5.2vw, 24px)/1 var(--font-body);
+  color: #10151bba;
+  text-shadow: 0 1px #fff5;
+}
+.keycap .ribs {
+  width: 48%;
+  height: 5px;
+  background: repeating-linear-gradient(90deg, #0003 0 3px, transparent 3px 6px);
+  border-radius: 2px;
+  filter: drop-shadow(0 1px 0 #fff5);
+}
+.keycap .pilot {
+  width: 36%;
+  height: 6px;
+  border-radius: 5px;
+  background: #1b2026;
+  box-shadow: inset 0 2px #0006, 0 1px #fff5;
+}
+.keycap:active .pilot, .keycap[data-pressed] .pilot {
+  background: var(--cream-hi);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.drive-slot, .drive-grip {
   position: absolute;
   border: 3px solid var(--ink);
   box-sizing: border-box;
 }
-.guard-cap {
-  width: 70%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--key);
-  box-shadow:
-    0 3px var(--ink),
-    inset 0 3px #fff6;
-}
-.guard-lid {
-  inset: 0;
-  z-index: 2;
-  border-radius: 10px;
-  transform-origin: top;
-  transition: transform 0.16s;
-  background: linear-gradient(125deg, #fff2 26%, #fffa 27% 33%, #fff2 34% 42%, #fff7 43% 46%, #fff2 47%);
-  border-top: 7px solid var(--metal);
-  box-shadow: inset 0 0 0 2px #fff6;
-  display: grid;
-  align-items: end;
-  justify-items: center;
-}
-.guard-lid i {
-  font: 900 12px/15px system-ui;
-  width: 70%;
-  color: var(--yellow);
-  background: var(--ink);
-  border-radius: 5px 5px 0 0;
-}
-.safety-key[aria-expanded='true'] .guard-lid {
-  transform: perspective(140px) rotateX(82deg);
-}
-.okey.drive-key,
-.okey.patch-key {
+.okey.drive-key {
   touch-action: none;
   cursor: grab;
   user-select: none;
 }
-.okey.drive-key .kface,
-.okey.patch-key .kface {
+.okey.drive-key .kface .kface {
   transform: none;
 }
 .drive-slot {
@@ -85,40 +73,7 @@
     0 4px var(--ink),
     inset 0 3px #fff;
 }
-.patch-hole {
-  width: 43%;
-  aspect-ratio: 1;
-  top: 24%;
-  transform: translateY(-50%);
-  background: var(--screen-lo);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 3px var(--cream-wall);
-}
-.patch-wire {
-  width: 22%;
-  bottom: -10px;
-  background: var(--cream);
-}
-.patch-tip {
-  width: 56%;
-  height: 37%;
-  transform: translateY(-50%);
-  border-radius: 5px;
-  background: var(--cream);
-  box-shadow: inset 0 -4px var(--cream-wall);
-}
-.patch-tip::before {
-  content: '';
-  position: absolute;
-  left: 20%;
-  width: 60%;
-  height: 45%;
-  top: -65%;
-  background: var(--ink);
-  border-radius: 3px 3px 0 0;
-}
 @media (prefers-reduced-motion: reduce) {
-  .guard-lid,
   .drive-grip {
     transition: none;
   }

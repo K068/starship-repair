@@ -25,7 +25,7 @@ export function Portal({ view, connected, onEnterLobby, onJoinByCode }: Props) {
     <>
       {/* 招牌 */}
       <div className="plate sign">
-        <div className="kicker">3 人语音协作 · 各看一屏</div>
+        <div className="kicker">三人合作 · 修好飞船，点火逃生</div>
         <h1>
           错位视野
           <small>星际破船抢修队 · 曲速点火篇</small>
@@ -35,6 +35,10 @@ export function Portal({ view, connected, onEnterLobby, onJoinByCode }: Props) {
           <span className="tag">3 人同局</span>
           <span className="tag">各看一屏</span>
           <span className="tag">四幕</span>
+        </div>
+        <div className="small center" style={{ marginTop: 10, lineHeight: 1.6 }}>
+          A 报故障，C 查手册，B 动手修。<br />
+          守住船体，最后三人一起点火就能逃生。
         </div>
       </div>
 

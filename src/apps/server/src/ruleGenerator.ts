@@ -36,9 +36,7 @@ export const CONTROL_TYPE_LABELS: Record<ControlType, string> = {
   button: '按键',
   toggle: '开关',
   valve: '旋钮',
-  guard: '保险键',
   lever: '拉杆',
-  cable: '插孔',
 };
 
 /** Cipher words for the radar. They never name a console colour or icon. */
@@ -72,10 +70,8 @@ export const ACTION_LABELS: Record<ActionType, string> = {
   toggle_off: '拨到关',
   rotate_cw: '顺时针转',
   rotate_ccw: '逆时针转',
-  guard_press: '掀盖按下',
   lever_up: '拉到上挡',
   lever_down: '拉到下挡',
-  plug: '上拖插线',
 };
 
 export const CATEGORY_LABELS: Record<ManualCategory, string> = {
@@ -110,7 +106,7 @@ const RULE_TEMPLATES: readonly GaugeTemplate[] = [
 const CONDITION_DESCRIPTIONS: Record<RuleConditionType, string> = {
   SHIP_HEALTH_GT_60: '船体血量 > 60%',
   SHARED_POWER_GTE_60: '电力 ≥ 60%',
-  RED_IN_TOP_ROW: '左上两个普通按键中有红色',
+  RED_IN_TOP_ROW: '最上排两个按键中有红色',
 };
 
 const ALL_CONDITION_TYPES: readonly RuleConditionType[] = [
@@ -122,11 +118,9 @@ const ALL_CONDITION_TYPES: readonly RuleConditionType[] = [
 // 9 rules: 3x 1-step, 4x 2-step, 2x 3-step
 const RULE_STEP_COUNTS: readonly number[] = [1, 1, 1, 2, 2, 2, 2, 3, 3];
 
-/** 0–1 plain buttons, 2–3 guard and socket, 4–5 switch and lever, 6–7 valves. */
+/** 0–3 buttons, 4–5 switch and lever, 6–7 valves. */
 const CONTROL_TYPE_POSITIONS: Readonly<Record<ControlType, readonly number[]>> = {
-  button: [0, 1],
-  guard: [2],
-  cable: [3],
+  button: [0, 1, 2, 3],
   toggle: [4],
   lever: [5],
   valve: [6, 7],
@@ -209,7 +203,7 @@ export function evaluateRuleCondition(
     case 'SHARED_POWER_GTE_60':
       return context.sharedPower >= 60;
     case 'RED_IN_TOP_ROW':
-      return context.panelControls.some((ctrl) => ctrl.controlType === 'button' && ctrl.color === 'red');
+      return context.panelControls.some((ctrl) => ctrl.position < 2 && ctrl.color === 'red');
   }
 }
 
@@ -225,9 +219,7 @@ export function generateMatchData(): GeneratedMatchData {
     CONTROL_COLORS.filter((color) => !toggleColors.includes(color)),
   ).slice(0, CONTROL_TYPE_COUNTS.valve);
   const colorsByType: Readonly<Record<ControlType, readonly ControlColor[]>> = {
-    button: buttonColors.slice(0, 2),
-    guard: [buttonColors[2]],
-    cable: [buttonColors[3]],
+    button: buttonColors,
     lever: [toggleColors[1]],
     toggle: toggleColors,
     valve: valveColors,

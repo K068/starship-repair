@@ -22,7 +22,7 @@ export function RoutePanel({
     <div className="plate col" style={{ gap: 6 }} data-route={route.status}>
       <div className="row between small strong">
         <span>
-          {route.name} · {step}/3
+          {route.name} · 加时接力 {step}/3
         </span>
         <span className={mine ? 'tag hl' : 'tag'}>
           {active
@@ -35,10 +35,10 @@ export function RoutePanel({
       ) : (
         <div className="small">
           {active
-            ? `等 ${ROLE_META[leg.role].code} ${verbs[leg.role]}「${route.signal}」 · 可继续抢修`
+            ? `轮到 ${ROLE_META[leg.role].short}${verbs[leg.role]}，你可以先修故障`
             : route.status === 'complete'
               ? `后续 ${route.charges} 个故障各延长 ${route.seconds} 秒`
-              : '错过加时机会，船体无损'}
+              : '接力超时，不扣船体。继续抢修！'}
         </div>
       )}
     </div>

@@ -145,7 +145,9 @@ class Repair(BrowserTest):
         report.wait_for(timeout=12000)
         report.click(delay=1100)
         a.get_by_text("📡 已通报", exact=True).first.wait_for()
-        self.assertEqual(b.locator("button.okey:not(.safety-key)").count(), 2)
+        self.assertEqual(b.locator("button.keycap").count(), 4)
+        self.assertEqual(set(b.locator(".keycap .stamp").all_text_contents()), set("红黄蓝绿"))
+        self.assertEqual(b.locator(".safety-key,.patch-key").count(), 0)
         self.assertEqual(b.locator(".togglekey").count(), 1)
         self.assertEqual(b.locator(".valvekey").count(), 2)
         button(c, "电路舱").click()
@@ -162,12 +164,10 @@ class Repair(BrowserTest):
         cdp.send("Network.enable")
         sent = []
         cdp.on("Network.webSocketFrameSent", lambda e: sent.append(e["response"]["payloadData"]))
-        guard = b.locator(".safety-key")
-        guard.click()
-        self.assertEqual(guard.get_attribute("aria-expanded"), "true")
-        guard.click()
-        self.assertEqual(guard.get_attribute("aria-expanded"), "false")
-        for key, start, end in [(".drive-key", .8, .15), (".drive-key", .2, .88), (".patch-key", .8, .15)]:
+        keys = b.locator("button.keycap")
+        keys.first.click()
+        keys.nth(1).dblclick(delay=30)
+        for key, start, end in [(".drive-key", .8, .15), (".drive-key", .2, .88)]:
             part = b.locator(key)
             part.scroll_into_view_if_needed()
             rect = part.bounding_box()
@@ -180,7 +180,7 @@ class Repair(BrowserTest):
         b.wait_for_timeout(120)
         actions = [re.search(r'"actionType":"(\w+)"', msg).group(1)
                    for msg in sent if "game:operate_control" in msg]
-        self.assertEqual(actions, ["guard_press", "lever_up", "lever_down", "plug"])
+        self.assertEqual(actions, ["tap", "tap", "tap", "lever_up", "lever_down"])
         for p in pages:
             self.assertFalse(button(p, "退出房间").is_enabled())
 

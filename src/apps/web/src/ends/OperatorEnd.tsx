@@ -1,4 +1,4 @@
-import { Hardware } from '../Hardware.tsx';
+import { Lever } from '../Hardware.tsx';
 import { useState, type CSSProperties } from 'react';
 import type { ClientRoomView, ControlColor, ControlItem, ControlType } from '@starship/shared';
 import { EmergencyPanel } from '../ui.tsx';
@@ -45,7 +45,7 @@ export function OperatorEnd({
     view.panelControls
       .filter((control) => control.controlType === controlType)
       .sort((a, b) => a.position - b.position);
-  const buttons = [...controlsOf('button'), ...controlsOf('guard'), ...controlsOf('cable')];
+  const buttons = controlsOf('button');
   const toggles = [...controlsOf('toggle'), ...controlsOf('lever')];
   const valves = controlsOf('valve');
   const overclock = Math.max(0, Math.min(3, view.overclockLevel));
@@ -119,7 +119,7 @@ export function OperatorEnd({
       {/* The console: one molded panel with three different hardware zones */}
       <div className="panelbox grow">
         <div className="opmeta">
-          <span>操作台 · 保险 / 插线 / 拉杆</span>
+          <span>操作台 · 听 C 的口令再动手</span>
           <span>面板 V{view.panelLayoutVersion}</span>
         </div>
         <div className="opgrid">
@@ -168,7 +168,7 @@ export function OperatorEnd({
       </div>
 
       <div className="tiny muted center">
-        保险键先掀盖 · 插头向上拖 · 拉杆上下拖
+        开关点上或下 · 拉杆上下拖 · 旋钮点左逆转、点右顺转
       </div>
     </>
   );
@@ -203,8 +203,8 @@ function ControlCard({
         );
       }}
     >
-      {['guard', 'lever', 'cable'].includes(control.controlType) && (
-        <Hardware control={control} enabled={enabled} onOperate={onOperate} />
+      {control.controlType === 'lever' && (
+        <Lever control={control} enabled={enabled} onOperate={onOperate} />
       )}
       {control.controlType === 'button' ? (
         <ButtonKey control={control} enabled={enabled} onOperate={onOperate} />
@@ -232,7 +232,7 @@ function ButtonKey({
   return (
     <button
       type="button"
-      className="okey"
+      className="okey keycap"
       disabled={!enabled}
       aria-label={`${COLOR_LABEL[control.color]}按键：点一下，或连按两下`}
       onClick={() => {
@@ -240,7 +240,11 @@ function ButtonKey({
         onOperate(control.id, 'tap');
       }}
     >
-      <span className="kface" />
+      <span className="kface" aria-hidden="true">
+        <i className="pilot" />
+        <span className="stamp">{COLOR_LABEL[control.color][0]}</span>
+        <i className="ribs" />
+      </span>
     </button>
   );
 }

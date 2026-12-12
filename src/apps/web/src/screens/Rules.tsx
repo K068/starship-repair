@@ -1,4 +1,4 @@
-import { ALL_ROLES, GAME_DURATION_SEC } from '@starship/shared';
+import { ALL_ROLES } from '@starship/shared';
 import { ROLE_META } from '../meta.ts';
 
 /** 规则正文：门户页内联展示，玩家端通过弹层复用。 */
@@ -6,9 +6,8 @@ export function Rules({ compact = false }: { compact?: boolean }) {
   return (
     <>
       <div className="lead">
-        <b>3 个人 · 3 台手机</b>，每人只看自己那一屏，界面完全不同。
-        <br />
-        A 看线索，C 翻手册，B 操作控件。没有人能看到全貌，只能靠语音配合。
+        <b>目标是让飞船撑到最后，完成曲速点火。</b>
+        故障超时或操作失误都会损伤船体。船体降到 0%，全队失败。每人只能看见一部分信息，记得开口告诉队友。
       </div>
 
       <div className="rulebox">
@@ -31,33 +30,33 @@ export function Rules({ compact = false }: { compact?: boolean }) {
             <div className="stepitem">
               <span className="n">1</span>
               <span>
-                出现故障时，<b>A 雷达员</b>先按住「通报」，再报出线索的<b>颜色和形状</b>（如「橙色圆形」）。这些线索不会出现在 B 的操作台上。
+                <b>A 先说看到的图案。</b>按住「通报」，念出“橙色圆形”。这是给 C 查手册的线索，B 先别按。
               </span>
             </div>
             <div className="stepitem">
               <span className="n">2</span>
               <span>
-                <b>C 手册员</b>用手册把线索翻译成 <b>B 的控件和动作</b>（如「红色按键，连按两下」），再念给 B。遇到条件规则，先问 A 当前情况。
+                <b>C 找到“橙色圆形”。</b>按本局手册逐步念出口令，比如“红色按键，连按两下”。每局答案都会变。
               </span>
             </div>
             <div className="stepitem">
               <span className="n">3</span>
               <span>
-                <b>B 操作手</b>按口令操作 8 个无字控件（2 个普通按键、保险键、插孔、开关、拉杆和 2 个旋钮）。B 看不到故障，只能听队友指挥。
+                <b>B 快速点两次红键。</b>看到步骤正确，再听下一步。全部做对，这条故障就解除了。
               </span>
             </div>
             <div className="stepitem">
               <span className="n">4</span>
               <span>
-                <b>{GAME_DURATION_SEC} 秒</b>内撑过四幕，途中完成被点名的<b>应急指令</b>。最后三人一起输入密码，再按住点火钮即获胜；船体归零或点火失败即失败。
+                <b>最后一起点火。</b>撑过四幕，看到点火提示后，A 按顺序念出 4 个颜色，B 依次输入。三人倒数后同时按住点火钮 2 秒，中途别松手。
               </span>
             </div>
           </div>
 
           <div className="tipbox">
-            🧰 <b>保险键</b>先掀盖再按下。插头向上拖入圆孔，拉杆拖到指定挡位。开关点上半开、下半关，旋钮点左半逆转、右半顺转。
+            🧰 <b>操作台</b>有四个彩色按键，可单击或快速双击。拉杆拖到指定挡位。开关点上半开、下半关，旋钮点左半逆转、右半顺转。
             <br />
-            🛰️ <b>航线接力</b>在开局随机出现。看清来码，A 转指针锁定，B 拖红插头接线，C 上下滑动译码盘确认。信号自动传给下一岗。16 秒内三人接完，后续故障可获额外抢修时间。选错减 2 秒，超时不扣船体。
+            🛰️ <b>开局接力是加时挑战。</b>轮到你时，照着提示中的字操作。A 转动指针，B 拖线，C 滑动译码盘。信号会自动传给下一人。16 秒内三人接完，后续抢修就有更多时间。选错扣 2 秒，错过不扣船体。
             <br />
             🚨 <b>应急指令</b>：修故障时，被点名的角色会收到泄压、抢修或解码任务，须在倒计时内完成；其他人继续抢修。失手会扣船体。
             <br />

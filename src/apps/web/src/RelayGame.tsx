@@ -66,14 +66,15 @@ export function RelayGame({
         : clamp(index + (cursor.y - capture.current.start.y) / 32)
       : index;
   const plug = cursor ?? { x: 150, y: 92 };
-  const verb = radar ? '转动指针' : patch ? '拖插头至' : '滑动译码盘对齐';
+  const verb = radar ? '转动指针指向' : patch ? '把红线拖到' : '上下滑动，把';
+  const hint = radar ? '，再点锁定' : patch ? '下方的圆孔后松手' : '移入红框左侧，再点译出';
   return (
     <div ref={tray} className="relay-game" data-station={leg.role}>
       <div className="row between tiny">
         <strong>
-          {verb}「{route.signal}」
+          {verb}「{route.signal}」{hint}
         </strong>
-        <span>{route.mistakes ? '误选 ' + route.mistakes + ' 次' : '选错减 2 秒'}</span>
+        {route.mistakes > 0 && <span className="tag red">误选 {route.mistakes} 次</span>}
       </div>
       <svg
         viewBox="0 0 300 122"
@@ -99,8 +100,8 @@ export function RelayGame({
           if (capture.current?.id === e.pointerId) setCursor(local(e));
         }}
         onPointerUp={up}
-        onPointerCancel={release}
-        onLostPointerCapture={release}
+        onPointerCancel={e => { if (capture.current?.id === e.pointerId) release(); }}
+        onLostPointerCapture={e => { if (capture.current?.id === e.pointerId) release(); }}
       >
         {radar ? (
           <>

@@ -610,8 +610,8 @@ export default function App() {
             <span className="tag">A 报线索</span>
             <span className="tag">C 查手册</span>
             <span className="tag">B 听令操作</span>
-            <span className="tag">中途有应急指令</span>
-            {view.route && <span className="tag">{view.route.name} · 开局接力 {view.route.legs.map(leg => ROLE_META[leg.role].code).join(' → ')} · 抢修加时</span>}
+            <span className="tag">船体归零就失败</span>
+            {view.route && <span className="tag">{view.route.name} · 加时接力 {view.route.legs.map(leg => ROLE_META[leg.role].code).join(' → ')} · 错过不扣血</span>}
           </div>
           <div className="tiny muted" style={{ marginTop: 12 }}>
             {view.briefingDismissedBy.includes(clientId)

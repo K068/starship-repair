@@ -265,7 +265,7 @@ async function testHardware(): Promise<void> {
     await until(() => room.activeCrises.length > 0, 'hardware crisis');
     const crisis = room.activeCrises[0];
     crisis.steps = room.panelControls.flatMap((control) =>
-      (['guard', 'lever', 'cable'].includes(control.controlType)
+      (control.controlType === 'lever'
         ? VALID_ACTIONS_BY_CONTROL_TYPE[control.controlType]
         : []
       ).map((actionType) => ({
@@ -276,7 +276,7 @@ async function testHardware(): Promise<void> {
         actionType,
       })),
     );
-    assert.equal(crisis.steps.length, 4);
+    assert.equal(crisis.steps.length, 2);
     for (const step of crisis.steps) {
       const before = crisis.currentStepIndex;
       engine.handleOperateControl(room.roomId, 'b', step.controlId, 'tap');
@@ -289,7 +289,7 @@ async function testHardware(): Promise<void> {
   } finally {
     engine.stopAll();
   }
-  console.log('[p3] Guard, both lever positions and cable resolved a live fault');
+  console.log('[p3] Both lever positions resolved a live fault');
 }
 
 /* 6. Wrong operations drain power, cut the handbook, and cost the operator stats. */
