@@ -701,12 +701,10 @@ export class RoomManager {
       result: room.result
         ? {
             ...room.result,
-            report: room.result.report
-              ? {
-                  ...room.result.report,
-                  awards: room.result.report.awards.map((award) => ({ ...award })),
-                }
-              : null,
+            report: {
+              ...room.result.report,
+              awards: room.result.report.awards.map((award) => ({ ...award })),
+            },
           }
         : null,
       serverNow: now,

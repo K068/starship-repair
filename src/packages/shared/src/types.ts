@@ -19,10 +19,6 @@ export const BRIEFING_DURATION_MS = 3000;
 export const MAX_OVERCLOCK_LEVEL = 3;
 /** Real-time countdowns keep ticking locally; show a stale link warning after this gap. */
 export const STATE_STALE_MS = 1000;
-export const MAX_HEADLINE_LENGTH = 30;
-export const MAX_SHIP_FATE_LENGTH = 100;
-export const MAX_AWARD_TITLE_LENGTH = 12;
-export const MAX_AWARD_ROAST_LENGTH = 60;
 /** Real-time countdowns between authoritative state pushes at normal game speed. */
 export const STATE_BROADCAST_INTERVAL_MS = 500;
 /** Keep transient B-side operation feedback visible for one simulated second. */
@@ -432,18 +428,17 @@ export interface ActionLog {
   detail: string;
 }
 
-export interface AiAward {
+export interface CrewAward {
   role: PlayerRole;
   playerName: string;
   title: string;
   roast: string;
 }
 
-export interface AiBattleReport {
+export interface BattleReport {
   headline: string;
   shipFate: string;
-  awards: AiAward[];
-  generatedBy: 'llm' | 'fallback';
+  awards: CrewAward[];
 }
 
 export interface GameResult {
@@ -452,8 +447,7 @@ export interface GameResult {
   rating: GameRating;
   finalHealth: number;
   elapsedSec: number;
-  reportStatus: 'pending' | 'ready';
-  report: AiBattleReport | null;
+  report: BattleReport;
 }
 
 export interface RouteEvent {

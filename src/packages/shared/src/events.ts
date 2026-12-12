@@ -37,8 +37,7 @@ export const SOCKET_EVENTS = {
   GAME_STATE_UPDATE: 'game:state_update',
   GAME_SFX_TRIGGER: 'game:sfx_trigger',
   GAME_ERROR: 'game:error',
-  VOICE_TOKEN: 'voice:token',
-  VOICE_TOKEN_RESULT: 'voice:token_result',
+  VOICE: 'voice:signal',
 } as const;
 
 export type SocketEventName = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
@@ -156,21 +155,10 @@ export interface GameErrorPayload {
   message: string;
 }
 
-/** Voice credential request. roomId is only validated; identity comes from the server-side socket binding. */
-export interface VoiceTokenPayload {
-  roomId: string;
-}
-
-/** Voice credential result. enabled=false means the server has no voice configuration. */
-export interface VoiceTokenResultPayload {
-  enabled: boolean;
-  ok: boolean;
-  reason?: string;
-  sdkAppId?: number;
-  userId?: string;
-  userSig?: string;
-  voiceRoomId?: number;
-}
+export type VoicePacket = { roomId: string; peer: string } & (
+  | { kind: 'join' | 'leave' }
+  | { kind: 'audio'; data: ArrayBuffer | Uint8Array }
+);
 
 export interface ClientToServerEvents {
   [SOCKET_EVENTS.ROOM_CREATE]: (payload: RoomCreatePayload) => void;
@@ -198,7 +186,7 @@ export interface ClientToServerEvents {
   [SOCKET_EVENTS.GAME_EMERGENCY_ANNOUNCE_CODE]: (payload: GameEmergencyHoldPayload) => void;
   [SOCKET_EVENTS.GAME_RADAR_REPORT]: (payload: GameCrisisActionPayload) => void;
   [SOCKET_EVENTS.GAME_RADAR_CORRECTION]: (payload: GameCrisisActionPayload) => void;
-  [SOCKET_EVENTS.VOICE_TOKEN]: (payload: VoiceTokenPayload) => void;
+  [SOCKET_EVENTS.VOICE]: (payload: VoicePacket) => void;
 }
 
 export interface ServerToClientEvents {
@@ -207,5 +195,5 @@ export interface ServerToClientEvents {
   [SOCKET_EVENTS.GAME_STATE_UPDATE]: (payload: GameStateUpdatePayload) => void;
   [SOCKET_EVENTS.GAME_SFX_TRIGGER]: (payload: GameSfxTriggerPayload) => void;
   [SOCKET_EVENTS.GAME_ERROR]: (payload: GameErrorPayload) => void;
-  [SOCKET_EVENTS.VOICE_TOKEN_RESULT]: (payload: VoiceTokenResultPayload) => void;
+  [SOCKET_EVENTS.VOICE]: (payload: VoicePacket) => void;
 }

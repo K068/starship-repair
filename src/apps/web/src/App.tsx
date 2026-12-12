@@ -27,7 +27,7 @@ import { clearRoomFromURL, roomIdFromURL } from './scan.ts';
 import { installPressFeedback } from './press.ts';
 import { ACT_LABEL } from './labels.ts';
 import { VoiceButton } from './VoiceButton.tsx';
-import { installVoiceCleanup, getVoiceStatus, joinVoice, leaveVoice } from './voice.ts';
+import { joinVoice, leaveVoice } from './voice.ts';
 import {
   installUiSound,
   playLocal,
@@ -112,8 +112,6 @@ export default function App() {
   const [joinFailed, setJoinFailed] = useState(false);
   const pendingJoinRef = useRef<string | null>(null);
   const autoCreatedRef = useRef(false);
-  /** 此刻是否应该待在语音频道里（对局中 = true）。凭证响应回来时按它判断要不要真进 */
-  const voiceWantedRef = useRef(false);
 
   const socketRef = useRef<TypedSocket | null>(null);
   const playerNameRef = useRef(playerName);
@@ -123,7 +121,6 @@ export default function App() {
 
     installUiSound();
     installPressFeedback();
-    installVoiceCleanup();
   }, []);
 
   /* 背景音乐跟着阶段换编曲：大厅铺底 → 对局加脉冲与鼓点 → 结算收掉 */
@@ -207,21 +204,8 @@ export default function App() {
       awaitingRoom = false;
       setJoinFailed(false);
       setJoined(true);
-      // 注意：这里不再请求语音凭证。进了频道就在烧时长，
-      // 大厅等人时挂着三台手机纯属白烧 —— 改由下面的「阶段驱动」effect 在开局后才进。
     });
 
-    socket.on(SOCKET_EVENTS.VOICE_TOKEN_RESULT, (result) => {
-      if (!result.enabled || !result.ok || !result.userSig) return;
-      // 凭证在路上的时候可能已经回大厅 / 退房了，这时绝不能再进频道
-      if (!voiceWantedRef.current) return;
-      void joinVoice({
-        sdkAppId: result.sdkAppId!,
-        userId: result.userId!,
-        userSig: result.userSig,
-        voiceRoomId: result.voiceRoomId!,
-      });
-    });
 
     // 服务端每 100ms 推一次全量状态。直接 setView 会让整棵组件树每秒重渲染 10 次，
     // 手机上就是持续掉帧。这里做两层削峰：
@@ -299,7 +283,6 @@ export default function App() {
       socket.off('connect');
       socket.off('disconnect');
       socket.off(SOCKET_EVENTS.ROOM_JOINED);
-      socket.off(SOCKET_EVENTS.VOICE_TOKEN_RESULT);
       socket.off(SOCKET_EVENTS.GAME_STATE_UPDATE);
       socket.off(SOCKET_EVENTS.GAME_SFX_TRIGGER);
       socket.off(SOCKET_EVENTS.GAME_ERROR);
@@ -319,51 +302,13 @@ export default function App() {
     (socketRef.current?.emit as unknown as EmitFn | undefined)?.(event, payload);
   };
 
-  /* ── 语音频道跟着对局阶段走：开局才进，回大厅就退 ──
-     进了 TRTC 频道就在按分钟扣额度（纯语音 1 分钟扣 1 分钟），
-     大厅等人时三台手机全挂着，纯粹白烧钱。
-     结算页保留 —— 复盘吐槽比看结算数字重要，那几十秒不值几个钱。 */
-  const inVoicePhase =
-    view?.phase === 'BRIEFING' ||
-    view?.phase === 'PLAYING' ||
-    view?.phase === 'RESULT';
-  const voiceTriesRef = useRef(0);
 
+  const voiceRoom = connected && joined && !showPortal ? view?.roomId : undefined;
   useEffect(() => {
-    voiceWantedRef.current = inVoicePhase;
-    if (!inVoicePhase) {
-      voiceTriesRef.current = 0;
-      void leaveVoice();
-      return;
-    }
-    // 必须等 room:joined 回来再要凭证：服务端按 socket 反查房间成员，
-    // 重连后 socket.id 变了但服务端还没认领，此刻要凭证会被判 PLAYER_NOT_FOUND
-    if (!joined || !view) return;
-    const st = getVoiceStatus().state;
-    if (st === 'loading' || st === 'ready' || st === 'speaking') {
-      voiceTriesRef.current = 0;
-      return;
-    }
-    // 浏览器不支持 / 已明确失败：不重试，免得每局都去撞一次麦克风权限
-    if (st === 'unsupported' || st === 'error') return;
-    if (voiceTriesRef.current >= 3) return;
-
-    voiceTriesRef.current += 1;
-    const roomId = view.roomId;
-    emit(SOCKET_EVENTS.VOICE_TOKEN, { roomId });
-
-    // 凭证事件万一丢了（socket 丢包 / 刚好撞上服务端阶段切换），2.5s 后还停在 idle 就再要一次
-    const timer = window.setTimeout(() => {
-      if (!voiceWantedRef.current) return;
-      if (getVoiceStatus().state !== 'idle') return;
-      if (voiceTriesRef.current >= 3) return;
-      voiceTriesRef.current += 1;
-      socketRef.current?.emit(SOCKET_EVENTS.VOICE_TOKEN, { roomId });
-    }, 2500);
-
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inVoicePhase, joined, view?.roomId]);
+    if (!voiceRoom || !socketRef.current) return;
+    joinVoice(socketRef.current, voiceRoom);
+    return leaveVoice;
+  }, [voiceRoom]);
 
   /* 扫码进房：连上后自动加入一次 */
   useEffect(() => {

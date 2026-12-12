@@ -3,40 +3,25 @@ import {
   getVoiceStatus,
   subscribeVoice,
   toggleMic,
+  stopVoice,
+  resumeVoice,
   type VoiceState,
   type VoiceStatus,
 } from './voice';
 
-/**
- * 语音开关（悬浮在右上角，不遮挡任何操作区）。
- *
- * 默认静音 —— 三台手机同时外放开麦会互相串音，
- * 所以进频道后要点一下才说话，说完再点一下关掉。
- *
- * 状态对应的界面：
- *   loading      转圈，不可用
- *   ready        「开麦」按钮（当前静音）
- *   speaking     「关麦」按钮（当前在说话，红色高亮）
- *   unsupported  灰掉 + 短提示
- *   error        灰掉 + 短提示
- */
-
 const LABEL: Record<VoiceState, string> = {
   idle: '语音',
-  loading: '连接中',
-  ready: '开麦',
-  speaking: '关麦',
+  loading: '取消连接',
+  ready: '加入语音并开麦',
+  speaking: '静音',
   unsupported: '不支持',
-  error: '语音不可用',
+  muted: '取消静音',
 };
 
 function MicIcon({ on }: { on: boolean }) {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <path
-        d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"
-        fill="currentColor"
-      />
+      <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" fill="currentColor" />
       <path
         d="M5.5 11.5a6.5 6.5 0 0 0 13 0"
         fill="none"
@@ -44,21 +29,9 @@ function MicIcon({ on }: { on: boolean }) {
         strokeWidth="2"
         strokeLinecap="round"
       />
-      <path
-        d="M12 18v3"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
+      <path d="M12 18v3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
       {on ? null : (
-        <path
-          d="M4 4l16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
+        <path d="M4 4l16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
       )}
     </svg>
   );
@@ -81,36 +54,48 @@ export function VoiceButton() {
     return () => clearTimeout(t);
   }, [status.reason]);
 
-  // idle = 服务端没配 TRTC 或还没进房间：整个入口不出现
   if (status.state === 'idle') return null;
 
-  const usable = status.state === 'ready' || status.state === 'speaking';
+  const usable = status.state !== 'unsupported';
   const on = status.state === 'speaking';
   const busy = status.state === 'loading';
 
   return (
     <div className="voice-dock">
-      <button
-        type="button"
-        className={`voice-fab${on ? ' on' : ''}${usable ? '' : ' off'}`}
-        disabled={!usable}
-        aria-pressed={on}
-        aria-label={on ? '关闭麦克风' : '打开麦克风'}
-        onClick={() => {
-          void toggleMic();
-        }}
-      >
-        <span className="voice-ico">
-          {busy ? <span className="voice-spin" /> : <MicIcon on={on} />}
-        </span>
-        <span className="voice-txt">{LABEL[status.state]}</span>
-        {status.speakingCount > 0 ? (
-          <span className="voice-peers" aria-label={`${status.speakingCount} 人正在说话`}>
-            {status.speakingCount}
+      <div className="row" style={{ gap: 6 }}>
+        <button
+          type="button"
+          className={`voice-fab${on ? ' on' : ''}${usable ? '' : ' off'}`}
+          disabled={!usable}
+          aria-pressed={on}
+          aria-label={status.state === 'ready' ? '加入语音并打开麦克风' : LABEL[status.state]}
+          onClick={() => {
+            if (busy) stopVoice();
+            else void toggleMic();
+          }}
+        >
+          <span className="voice-ico">
+            {busy ? <span className="voice-spin" /> : <MicIcon on={on} />}
           </span>
-        ) : null}
-      </button>
-      {hint ? <div className="voice-hint">{hint}</div> : null}
+          <span className="voice-txt">{LABEL[status.state]}</span>
+          {status.peers > 0 ? (
+            <span className="voice-peers" aria-label={`${status.peers} 名队友已连接`}>
+              {status.peers}
+            </span>
+          ) : null}
+        </button>
+        {(on || status.state === 'muted') && (
+          <button className="voice-fab" onClick={stopVoice}>
+            退出语音
+          </button>
+        )}
+      </div>
+      {status.blocked && (
+        <button className="btn sm" onClick={resumeVoice}>
+          播放队友语音
+        </button>
+      )}
+      {hint && !status.peers ? <div className="voice-hint">{hint}</div> : null}
     </div>
   );
 }

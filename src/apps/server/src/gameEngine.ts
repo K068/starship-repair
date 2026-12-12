@@ -1,3 +1,4 @@
+import { buildReport } from './battleReport.js';
 import { applyRouteBonus, createRoute, expireRoute, relay } from './route.js';
 import {
   BLACKOUT_DURATION_MS,
@@ -1625,15 +1626,14 @@ export class GameEngine {
             ? '点火失败，引擎熄火'
             : '点火超时，没能进入跃迁';
 
-    room.result = {
+    const outcome = {
       victory,
       reason: reasonText,
       rating,
       finalHealth: room.shipHealth,
       elapsedSec: room.elapsedSec,
-      reportStatus: 'pending',
-      report: null,
     };
+    room.result = { ...outcome, report: buildReport(room.players, outcome) };
 
     this.appendLog(room, runtime, 'GAME_END', undefined, `${reasonText}（评级 ${rating}）`);
     this.callbacks.onSfxTrigger(room.roomId, {

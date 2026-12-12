@@ -117,41 +117,33 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
         </div>
       </div>
 
-      {/* AI battle report */}
+      {/* Local battle report */}
       <div className="plate">
         <div className="row between" style={{ marginBottom: 8 }}>
-          <span className="strong small">🤖 AI 船长战报</span>
-          {result.report && <span className="tag">{result.report.generatedBy === 'llm' ? 'AI 生成' : '备用评语'}</span>}
+          <span className="strong small">船长战报</span>
         </div>
-
-        {result.reportStatus === 'pending' || !result.report ? (
-          <div className="screen center muted small" style={{ padding: '20px 10px' }}>
-            AI 船长正在翻监控录像，超时自动改用备用评语…
-          </div>
-        ) : (
-          <div className="col">
-            <div className="screen">
-              <div className="strong" style={{ fontSize: 16, lineHeight: 1.4 }}>
-                “{result.report.headline}”
-              </div>
-              <div className="tiny muted" style={{ marginTop: 5 }}>
-                {result.report.shipFate}
-              </div>
+        <div className="col">
+          <div className="screen">
+            <div className="strong" style={{ fontSize: 16, lineHeight: 1.4 }}>
+              “{result.report.headline}”
             </div>
-            {result.report.awards.map((award) => (
-              <div key={`${award.role}_${award.playerName}`} className="award">
-                <div className="who">
-                  <span className="tag role" data-role={award.role}>
-                    {ROLE_META[award.role].short}
-                  </span>
-                  <span>{award.playerName}</span>
-                </div>
-                <div className="title">{award.title}</div>
-                <div className="roast">{award.roast}</div>
-              </div>
-            ))}
+            <div className="tiny muted" style={{ marginTop: 5 }}>
+              {result.report.shipFate}
+            </div>
           </div>
-        )}
+          {result.report.awards.map((award) => (
+            <div key={`${award.role}_${award.playerName}`} className="award">
+              <div className="who">
+                <span className="tag role" data-role={award.role}>
+                  {ROLE_META[award.role].short}
+                </span>
+                <span>{award.playerName}</span>
+              </div>
+              <div className="title">{award.title}</div>
+              <div className="roast">{award.roast}</div>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Action log */}

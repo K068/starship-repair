@@ -1,6 +1,6 @@
+import { buildReport } from './battleReport.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -16,12 +16,6 @@ import {
   type RoomState,
   type ServerToClientEvents,
 } from '@starship/shared';
-import {
-  LLM_TIMEOUT_MS,
-  buildUserPrompt,
-  generateBattleReport,
-  parseAndValidateReport,
-} from './aiService.js';
 import { computeRatingForRoom } from './gameEngine.js';
 import { createInitialStats, RoomError, RoomManager } from './roomManager.js';
 
@@ -223,155 +217,23 @@ function createSampleRoom(): RoomState {
         detail: '曲速点火成功，拼夕夕号顺利完成曲速跃迁！（评级 B）',
       },
     ],
-    result: {
-      victory: true,
-      reason: '曲速点火成功，拼夕夕号顺利完成曲速跃迁！',
-      rating: 'B',
-      finalHealth: 55,
-      elapsedSec: 102,
-      reportStatus: 'pending',
-      report: null,
-    },
+    result: null,
     createdAt: now - 102000,
     updatedAt: now,
   };
 }
 
-async function testNoKeyFallback(sampleRoom: RoomState): Promise<void> {
+async function testLocalReport(sampleRoom: RoomState): Promise<void> {
   const start = Date.now();
-  const report = await generateBattleReport(sampleRoom, { apiKey: '' });
+  const report = buildReport(sampleRoom.players, { victory: true, reason: '成功', rating: 'B', finalHealth: 55, elapsedSec: 102 });
   const elapsed = Date.now() - start;
 
-  assert.equal(report.generatedBy, 'fallback');
+  assert.deepEqual(report.awards.map(a => a.role), sampleRoom.players.map(p => p.role));
   assert.ok(elapsed < 100, `Expected < 100ms, got ${elapsed}ms`);
   assert.ok(report.headline.length > 0);
   assert.ok(report.shipFate.length > 0);
   assert.equal(report.awards.length, 3);
-  console.log(`[r3] Test 1 (No API Key fallback) passed in ${elapsed}ms: "${report.headline}"`);
-}
-
-function testStrictReportValidationAndDesensitization(sampleRoom: RoomState): void {
-  const prompt = buildUserPrompt(sampleRoom);
-  assert.ok(!prompt.includes('老王'), 'LLM prompt must not include player names');
-  assert.ok(!prompt.includes('阿伟'), 'LLM prompt must not include player names');
-  assert.ok(!prompt.includes('AI-手册君'), 'LLM prompt must not include player names');
-  assert.ok(!prompt.includes('触发 C 端停电黑屏'), 'LLM prompt must not include raw action logs');
-  assert.ok(prompt.includes('radarAnnouncements') === false, 'Use readable labels, not raw keys');
-  assert.ok(prompt.includes('通报='), 'Aggregated role contributions must be present');
-
-  const valid = JSON.stringify({
-    headline: '船长笑不动了',
-    shipFate: '破船勉强跃迁，友情继续漏水。',
-    awards: sampleRoom.players.map((p) => ({
-      role: p.role,
-      title: '塑料英雄',
-      roast: '数据很真实，操作很抽象。',
-    })),
-  });
-  const parsed = parseAndValidateReport(valid, sampleRoom);
-  assert.equal(parsed.generatedBy, 'llm');
-  assert.equal(parsed.awards.length, 3);
-  assert.deepEqual(
-    parsed.awards.map((a) => a.role),
-    sampleRoom.players.map((p) => p.role),
-  );
-
-  const invalidCases = [
-    JSON.stringify({ headline: 'x', shipFate: 'y', awards: [] }),
-    JSON.stringify({
-      headline: 'x',
-      shipFate: 'y',
-      awards: [
-        { role: 'radar', title: 'A', roast: 'R' },
-        { role: 'radar', title: 'A', roast: 'R' },
-        { role: 'manual', title: 'A', roast: 'R' },
-      ],
-    }),
-    JSON.stringify({
-      headline: 'x',
-      shipFate: 'y',
-      awards: [
-        { role: 'radar', title: 'A'.repeat(13), roast: 'R' },
-        { role: 'operator', title: 'A', roast: 'R' },
-        { role: 'manual', title: 'A', roast: 'R' },
-      ],
-    }),
-    'not json',
-  ];
-  for (const raw of invalidCases) {
-    assert.equal(
-      parseAndValidateReport(raw, sampleRoom).generatedBy,
-      'fallback',
-      `Invalid LLM payload must fall back: ${raw.slice(0, 80)}`,
-    );
-  }
-  console.log('[r3] Test 0.5 (Strict report validation & prompt desensitization) passed');
-}
-
-async function testTimeoutFallback(sampleRoom: RoomState): Promise<void> {
-  const pendingSockets = new Set<import('node:net').Socket>();
-  const stubServer = http.createServer((_req, res) => {
-    // Intentionally stall longer than timeoutMs to test abort & fallback
-    const timer = setTimeout(() => {
-      if (!res.writableEnded) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end('{}');
-      }
-    }, 8000);
-    res.on('close', () => clearTimeout(timer));
-  });
-
-  stubServer.on('connection', (sock) => {
-    pendingSockets.add(sock);
-    sock.on('close', () => pendingSockets.delete(sock));
-  });
-
-  await new Promise<void>((resolve) => stubServer.listen(0, '127.0.0.1', () => resolve()));
-  const address = stubServer.address();
-  assert.ok(address && typeof address === 'object');
-
-  try {
-    const start = Date.now();
-    const report = await generateBattleReport(sampleRoom, {
-      apiKey: 'fake-test-key',
-      baseURL: `http://127.0.0.1:${address.port}/v1`,
-      model: 'mock-model',
-      timeoutMs: 800,
-    });
-    const elapsed = Date.now() - start;
-
-    assert.equal(report.generatedBy, 'fallback');
-    assert.ok(elapsed < 1500, `Timeout fallback took too long: ${elapsed}ms`);
-    assert.equal(report.awards.length, 3);
-    console.log(`[r3] Test 2 (Hard timeout fallback) passed in ${elapsed}ms`);
-  } finally {
-    for (const sock of pendingSockets) {
-      sock.destroy();
-    }
-    await new Promise<void>((resolve) => stubServer.close(() => resolve()));
-  }
-}
-
-async function testLiveLlmIfConfigured(sampleRoom: RoomState): Promise<void> {
-  const apiKey = process.env.LLM_API_KEY?.trim();
-  if (!apiKey) {
-    console.log('[r3] Test 3 (Live LLM API) skipped (LLM_API_KEY not set)');
-    return;
-  }
-
-  const start = Date.now();
-  const report = await generateBattleReport(sampleRoom, { timeoutMs: LLM_TIMEOUT_MS });
-  const elapsed = Date.now() - start;
-
-  assert.ok(report.headline.length > 0);
-  assert.ok(report.shipFate.length > 0);
-  assert.equal(report.awards.length, 3);
-  console.log(
-    `[r3] Test 3 (Live LLM API) completed in ${elapsed}ms via ${report.generatedBy}: "${report.headline}"`,
-  );
-  for (const award of report.awards) {
-    console.log(`     - [${award.role}] ${award.playerName}: ${award.title} -> ${award.roast}`);
-  }
+  console.log(`[r3] Test 1 (Local report) passed in ${elapsed}ms: "${report.headline}"`);
 }
 
 async function testBotEndToEnd(): Promise<void> {
@@ -382,7 +244,6 @@ async function testBotEndToEnd(): Promise<void> {
       ...process.env,
       PORT,
       GAME_TIME_SCALE: '12',
-      LLM_API_KEY: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -571,8 +432,7 @@ async function testBotEndToEnd(): Promise<void> {
       await waitFor(
         () =>
           latestView?.phase === 'RESULT' &&
-          latestView.result?.reportStatus === 'ready' &&
-          latestView.result.report !== null,
+          !!latestView.result?.report,
         'game finishes and battle report ready',
         30000,
       );
@@ -596,7 +456,6 @@ async function testBotEndToEnd(): Promise<void> {
     );
 
     const report = latestView!.result!.report!;
-    assert.equal(report.generatedBy, 'fallback');
     assert.equal(report.awards.length, 3);
     console.log(
       `[r3] Test 4 (1 Human + 2 AI Bots E2E) passed! Victory=${latestView!.result!.victory}, Rating=${latestView!.result!.rating}, BotShoutouts=${botShoutouts.length}, ReportHeadline="${report.headline}"`,
@@ -748,10 +607,7 @@ async function main(): Promise<void> {
   testRoleScopedViewsAndRoomLeave();
   const sampleRoom = createSampleRoom();
   testRatingAndOverclockCap();
-  testStrictReportValidationAndDesensitization(sampleRoom);
-  await testNoKeyFallback(sampleRoom);
-  await testTimeoutFallback(sampleRoom);
-  await testLiveLlmIfConfigured(sampleRoom);
+  await testLocalReport(sampleRoom);
   await testBotEndToEnd();
   console.log('ALL ROUND 3 TESTS PASSED');
 }

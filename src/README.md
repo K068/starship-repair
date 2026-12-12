@@ -9,7 +9,7 @@
 | 包 / 应用 | 路径 | 技术栈 | 核心职责 |
 | :--- | :--- | :--- | :--- |
 | `@starship/shared` | `packages/shared/` | TypeScript | 前后端唯一类型与 Socket.IO 事件契约（禁止服务端魔法字符串） |
-| `server` | `apps/server/` | Node.js 20+ + Fastify + Socket.IO + OpenAI SDK | 纯内存权威房间与游戏状态机、机器人补位、AI 战报、单端口静态托管 |
+| `server` | `apps/server/` | Node.js 20+ + Fastify + Socket.IO | 纯内存权威房间与游戏状态机、机器人补位、本地战报、单端口静态托管 |
 | `web` | `apps/web/` | Vite 6 + React 19 + TypeScript + Tailwind CSS v4 | 3 端非对称 H5 客户端（支持多标签页联机自测与 Web Audio 提示音） |
 
 ### 服务端核心源文件职责
@@ -21,7 +21,7 @@
 | [`ruleGenerator.ts`](apps/server/src/ruleGenerator.ts) | 每局生成 8 个随机物理控件 + 9 条 3 分舱动态规则（含 3 条条件分支）、第 2 幕洗牌、第 3 幕假手册劫持、盲调数值生成 |
 | [`gameEngine.ts`](apps/server/src/gameEngine.ts) | 500ms Tick 四幕剧状态机、双线并发故障、盲调校准、雷达去噪/稳压、手册手摇发电、连击超频、3 次同步泄压/曲速点火 |
 | [`botSimulator.ts`](apps/server/src/botSimulator.ts) | 1~2 人开黑时的 AI 机器人行为模拟（A 报特征与盲调方向、C 查分支与摇电、B 操作带 15% 喜剧失误与恢复） |
-| [`aiService.ts`](apps/server/src/aiService.ts) | OpenAI 兼容协议生成局末 JSON 毒舌战报，严格 4000ms 超时与无 Key 自动降级本地模板 |
+| [`battleReport.ts`](apps/server/src/battleReport.ts) | 根据本局数据直接生成评语和称号 |
 
 ---
 
@@ -40,10 +40,9 @@ flowchart LR
         GE["GameEngine (500ms Tick 四幕剧状态机)"]
         RG["RuleGenerator (动态 8 控件 / 9 规则 / 盲调生成)"]
         BOT["BotSimulator (AI 补位代理)"]
-        AI["AIService (OpenAI SDK + 4s 超时兜底)"]
+        AI["本地战报"]
     end
 
-    LLM["国内大模型 API (DeepSeek / Qwen / 豆包)"]
 
     A <-->|"Socket.IO (差异化视图)"| RM
     B <-->|"Socket.IO (差异化视图)"| RM
@@ -51,8 +50,7 @@ flowchart LR
     RM <--> GE
     GE --> RG
     GE <--> BOT
-    GE -->|"对局结束异步触发"| AI
-    AI -->|"4000ms AbortController"| LLM
+    GE -->|"对局结束生成"| AI
 ```
 
 ---
@@ -125,7 +123,7 @@ sequenceDiagram
     A->>S: "game:sync_hold_start"
     B->>S: "game:sync_hold_start"
     C->>S: "game:sync_hold_start"
-    S-->>A: "game:state_update (RESULT) -> 异步生成 AI 战报"
+    S-->>A: "game:state_update (RESULT) -> 同步生成本地战报"
 ```
 
 ### 全量事件契约（定义于 [`events.ts`](packages/shared/src/events.ts)）
@@ -172,10 +170,9 @@ sequenceDiagram
 - 每个浏览器标签页通过 `sessionStorage` 维护独立的 `clientId`。
 - 玩家断线时，[`RoomManager.handleDisconnect`](apps/server/src/roomManager.ts) 仅标记 `isConnected = false` 并清空 `socketId`，保留角色、对局统计与房间席位；刷新重连携带相同 `clientId` 发送 `room:join` 即可原位恢复视野与操作权限。
 
-### 3. LLM 塑料友谊战报与 4 秒硬超时兜底
+### 3. 本地战报与实时语音
 
-- [`aiService.ts`](apps/server/src/aiService.ts) 在进入 `RESULT` 阶段瞬间异步触发，先以 `reportStatus: 'pending'` 立即推送结算页，不阻塞玩家查看胜负。
-- 使用 `OpenAI` Node SDK 请求模型返回严格 JSON（`headline`、`shipFate`、`awards`），同时通过 `AbortController` + `Promise.race` 施加 **4000ms 硬超时**：任意网络故障、超时、JSON 校验失败或未配置 `LLM_API_KEY`，都会在毫秒级无缝切换为 `buildFallbackReport()`（依据 `blackoutsCaused`、`wrongOps`、`correctOps`、`syncDelayAvgMs` 颁发趣味称号），保证 100% 可用。
+游戏引擎在结算时同步生成战报。语音通过现有 Socket.IO 连接按房间转发，默认关闭。详见[语音接入说明](../docs/线上开麦接入说明.md)。
 
 ---
 
@@ -191,6 +188,6 @@ pnpm build
 # 自动化端到端全玩法模拟（3 真人客户端，12x 倍速）
 pnpm --filter server sim
 
-# 角色随机/切换 + AI 机器人补位 + 4 秒 LLM 超时兜底测试
+# 角色随机/切换 + AI 机器人补位 + 本地战报测试
 pnpm --filter server test:r3
 ```

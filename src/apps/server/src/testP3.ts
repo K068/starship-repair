@@ -8,7 +8,6 @@ import {
 import { computeRatingForRoom, GameEngine } from './gameEngine.js';
 import { createInitialStats, RoomManager } from './roomManager.js';
 import type { MatchPlan } from './ruleGenerator.js';
-import { buildUserPrompt } from './aiService.js';
 
 /**
  * P3 failure-path tests. They use the engine and room manager only; no server is started.
@@ -328,15 +327,6 @@ function testRatingPenalties(): void {
   console.log('[p3] Rating penalties passed');
 }
 
-/* 8. The battle report prompt never contains a nickname. */
-function testPromptHasNoNames(): void {
-  const { room } = makeFixture();
-  room.players[0].name = 'ZZSECRETNAME';
-  const prompt = buildUserPrompt(room);
-  assert.equal(prompt.includes('ZZSECRETNAME'), false);
-  assert.equal(prompt.includes('radar-name'), false);
-  console.log('[p3] Battle report prompt has no nicknames passed');
-}
 
 /* 9. Every mix of 1 or 2 humans with bots keeps one player per role and finishes a match. */
 async function testHumanBotMixes(): Promise<void> {
@@ -452,7 +442,6 @@ async function main(): Promise<void> {
   testReconnect();
   await testWrongOperation();
   testRatingPenalties();
-  testPromptHasNoNames();
   await testHumanBotMixes();
   console.log('ALL P3 TESTS PASSED');
 }
