@@ -34,8 +34,47 @@ import {
   setMuted,
   setWantBgm,
   startBgm,
-  isMuted,
+  getMix, applyMix, defaultMix,
 } from './audio.ts';
+
+function SoundSettings({ muted }: { muted: boolean }) {
+  const [mix, update] = useState(getMix);
+  const change = (value: typeof mix) => {
+    applyMix(value);
+    update(value);
+  };
+  return (
+    <details
+      style={{ textAlign: 'center' }}
+      onToggle={(e) => {
+        if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
+      }}
+    >
+      <summary className="btn sm ghost" style={{ display: 'inline-flex' }}>音量设置</summary>
+      <div className="plate small strong" style={{ marginTop: 10 }}>
+        {(['music', 'effects'] as const).map((key) => (
+          <label key={key} className="row" style={{ gap: 10, minHeight: 44 }}>
+            {key === 'music' ? '配乐' : '音效'}
+            <input
+              aria-label={key === 'music' ? '配乐音量' : '音效音量'}
+              type="range" min={0} max={100} step={5} value={mix[key]}
+              style={{ flex: 1, minWidth: 0, accentColor: 'var(--yellow)', height: 32 }}
+              onChange={(e) => change({ ...mix, [key]: e.currentTarget.valueAsNumber })}
+            />
+            <span style={{ minWidth: '5ch' }}>{mix[key]}%</span>
+          </label>
+        ))}
+        <div className="row" style={{ justifyContent: 'center', gap: 8 }}>
+          <button className="btn sm ghost" disabled={muted || !mix.effects} onClick={() => playLocal('ready')}>试听音效</button>
+          <button className="btn sm ghost" onClick={() => change(defaultMix)}>恢复默认</button>
+        </div>
+        <div className="tiny" style={{ marginTop: 8 }}>
+          {muted ? '游戏已静音，打开声音后可试听' : '仅调整本机游戏声音，不影响队友语音'}
+        </div>
+      </div>
+    </details>
+  );
+}
 
 const STORAGE_CLIENT_ID = 'starship_client_id';
 const STORAGE_NAME = 'starship_player_name';
@@ -663,6 +702,8 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {!showPortal && view?.phase === 'LOBBY' && <SoundSettings muted={muted} />}
 
       <div className="beian">
         <a href="https://beian.miit.gov.cn" target="_blank" rel="noreferrer" />

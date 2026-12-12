@@ -42,6 +42,24 @@ class Repair(BrowserTest):
         button(p,"✅ 准备").wait_for()
         return p, p.evaluate("sessionStorage.getItem('starship_room_id')")
 
+    def test_audio_mix(self):
+        p, _ = self.host()
+        p.get_by_text("音量设置", exact=True).click()
+        p.get_by_label("配乐音量").press("Home")
+        p.get_by_label("音效音量").press("ArrowLeft")
+        buses = "window.__audioDebug.debugBuses()"
+        p.wait_for_function(f"{buses}.bgm.gain.value < .001 && Math.abs({buses}.sfx.gain.value - .2755) < .001")
+        p.evaluate("window.__audioDebug.setBgmMode('play',4,25,'IGNITION')")
+        p.wait_for_timeout(250)
+        self.assertLess(p.evaluate(f"{buses}.bgm.gain.value"), .001)
+        p.reload()
+        p.get_by_text("音量设置", exact=True).click()
+        self.assertEqual(p.get_by_label("配乐音量").input_value(), "0")
+        self.assertEqual(p.get_by_label("音效音量").input_value(), "95")
+        button(p, "恢复默认").click()
+        p.wait_for_function(f"Math.abs({buses}.bgm.gain.value - .115) < .001 && Math.abs({buses}.sfx.gain.value - .29) < .001")
+        button(p, "试听音效").click()
+
     def test_music(self):
         """Music follows the act, survives mute and backs off during emergencies."""
         p, _ = self.host()

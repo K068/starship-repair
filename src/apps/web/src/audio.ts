@@ -11,6 +11,45 @@ let noiseBuf: AudioBuffer | null = null;
 export const BGM_VOLUME = 0.115;
 export const SFX_VOLUME = 0.29;
 
+const mixKey = 'starship_audio_mix';
+export const defaultMix = { music: 100, effects: 100 } as const;
+type Mix = Record<keyof typeof defaultMix, number>;
+
+function level(value: number) {
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 100;
+}
+
+function readMix(): Mix {
+  try {
+    const saved = JSON.parse(localStorage.getItem(mixKey) ?? '{}');
+    return { music: level(saved.music), effects: level(saved.effects) };
+  } catch {
+    return { ...defaultMix };
+  }
+}
+
+let mix = readMix();
+
+function musicLevel() {
+  const scale = emergency ? 0.56 : scene.startsWith('act') || scene === 'warp' ? 0.78 : 1;
+  return BGM_VOLUME * scale * (mix.music / 100);
+}
+
+export function applyMix(value: Mix) {
+  mix = { music: level(value.music), effects: level(value.effects) };
+  if (ctx && sfxBus && bgmBus) {
+    sfxBus.gain.setTargetAtTime(SFX_VOLUME * (mix.effects / 100), ctx.currentTime, 0.025);
+    if (timer !== undefined) bgmBus.gain.setTargetAtTime(musicLevel(), ctx.currentTime, 0.025);
+  }
+  try {
+    localStorage.setItem(mixKey, JSON.stringify(mix));
+  } catch {
+    // Storage may be disabled. Keep the mix for this tab.
+  }
+}
+
+export const getMix = () => ({ ...mix });
+
 function ensure(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   if (!ctx) {
@@ -27,7 +66,7 @@ function ensure(): AudioContext | null {
 
     // 背景音乐：不压缩。它本来就平稳，压了只会被音效的瞬态挤掉。
     bgmBus = ctx.createGain();
-    bgmBus.gain.value = BGM_VOLUME;
+    bgmBus.gain.value = musicLevel();
     bgmBus.connect(master);
 
     // 音效：自己挂压缩器当限幅器用。阈值放高、ratio 拉满，
@@ -39,7 +78,7 @@ function ensure(): AudioContext | null {
     comp.attack.value = 0.001;
     comp.release.value = 0.08;
     sfxBus = ctx.createGain();
-    sfxBus.gain.value = SFX_VOLUME;
+    sfxBus.gain.value = SFX_VOLUME * (mix.effects / 100);
     sfxBus.connect(comp);
     comp.connect(master);
 
@@ -474,7 +513,7 @@ export function setBgmMode(mode: BgmMode, act = 1, hull = 100, directive?: strin
   emergency = active;
   if (timer !== undefined && ctx && bgmBus)
     bgmBus.gain.setTargetAtTime(
-      BGM_VOLUME * (active ? 0.56 : mode === 'play' ? 0.78 : 1),
+      musicLevel(),
       ctx.currentTime,
       0.12,
     );
@@ -484,7 +523,7 @@ export function startBgm(mode?: BgmMode) {
   if (document.hidden || !wantBgm || !ensure() || !ctx || !bgmBus || timer !== undefined) return;
   next = ctx.currentTime + 0.03;
   bgmBus.gain.setTargetAtTime(
-    BGM_VOLUME * (emergency ? 0.56 : scene.startsWith('act') ? 0.78 : 1),
+    musicLevel(),
     ctx.currentTime,
     0.04,
   );
