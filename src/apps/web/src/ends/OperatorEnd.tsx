@@ -1,3 +1,4 @@
+import { Hardware } from '../Hardware.tsx';
 import { useState, type CSSProperties } from 'react';
 import type { ClientRoomView, ControlColor, ControlItem, ControlType } from '@starship/shared';
 import { EmergencyPanel } from '../ui.tsx';
@@ -44,8 +45,8 @@ export function OperatorEnd({
     view.panelControls
       .filter((control) => control.controlType === controlType)
       .sort((a, b) => a.position - b.position);
-  const buttons = controlsOf('button');
-  const toggles = controlsOf('toggle');
+  const buttons = [...controlsOf('button'), ...controlsOf('guard'), ...controlsOf('cable')];
+  const toggles = [...controlsOf('toggle'), ...controlsOf('lever')];
   const valves = controlsOf('valve');
   const overclock = Math.max(0, Math.min(3, view.overclockLevel));
   const hullPct = Math.max(0, Math.min(100, view.shipHealth));
@@ -118,7 +119,7 @@ export function OperatorEnd({
       {/* The console: one molded panel with three different hardware zones */}
       <div className="panelbox grow">
         <div className="opmeta">
-          <span>操作台 · 按键/开关/旋钮</span>
+          <span>操作台 · 保险 / 插线 / 拉杆</span>
           <span>面板 V{view.panelLayoutVersion}</span>
         </div>
         <div className="opgrid">
@@ -167,7 +168,7 @@ export function OperatorEnd({
       </div>
 
       <div className="tiny muted center">
-        开关：上半开、下半关；旋钮：左半逆时针、右半顺时针
+        保险键先掀盖 · 插头向上拖 · 拉杆上下拖
       </div>
     </>
   );
@@ -202,6 +203,9 @@ function ControlCard({
         );
       }}
     >
+      {['guard', 'lever', 'cable'].includes(control.controlType) && (
+        <Hardware control={control} enabled={enabled} onOperate={onOperate} />
+      )}
       {control.controlType === 'button' ? (
         <ButtonKey control={control} enabled={enabled} onOperate={onOperate} />
       ) : null}

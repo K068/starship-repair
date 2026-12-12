@@ -86,12 +86,15 @@ export const CUE_ICONS: readonly CueIcon[] = [
   'chevron',
 ] as const;
 
-export type ControlType = 'button' | 'toggle' | 'valve';
+export type ControlType = 'button' | 'toggle' | 'valve' | 'guard' | 'lever' | 'cable';
 
 export const CONTROL_TYPES: readonly ControlType[] = [
   'button',
   'toggle',
   'valve',
+  'guard',
+  'lever',
+  'cable',
 ] as const;
 
 export type ActionType =
@@ -100,7 +103,11 @@ export type ActionType =
   | 'toggle_on'
   | 'toggle_off'
   | 'rotate_cw'
-  | 'rotate_ccw';
+  | 'rotate_ccw'
+  | 'guard_press'
+  | 'lever_up'
+  | 'lever_down'
+  | 'plug';
 
 export const ACTION_TYPES: readonly ActionType[] = [
   'tap',
@@ -109,19 +116,29 @@ export const ACTION_TYPES: readonly ActionType[] = [
   'toggle_off',
   'rotate_cw',
   'rotate_ccw',
+  'guard_press',
+  'lever_up',
+  'lever_down',
+  'plug',
 ] as const;
 
 /** What each kind of control can physically do. */
 export const VALID_ACTIONS_BY_CONTROL_TYPE: Record<ControlType, readonly ActionType[]> = {
+  guard: ['guard_press'],
+  lever: ['lever_up', 'lever_down'],
+  cable: ['plug'],
   button: ['tap', 'double_tap'],
   toggle: ['toggle_on', 'toggle_off'],
   valve: ['rotate_cw', 'rotate_ccw'],
 };
 
-/** The console is 8 keys cut from one mold: 4 plain keys, 2 switches, 2 knobs. */
+/** The console is 8 keys cut from one mold: 4 square seats, 2 tall bays, 2 knobs. */
 export const CONTROL_TYPE_COUNTS: Readonly<Record<ControlType, number>> = {
-  button: 4,
-  toggle: 2,
+  button: 2,
+  guard: 1,
+  cable: 1,
+  lever: 1,
+  toggle: 1,
   valve: 2,
 };
 

@@ -1,3 +1,4 @@
+import { RelayGame } from './RelayGame.tsx';
 import type { ClientRoomView, RouteEvent } from '@starship/shared';
 import { ROLE_META } from './meta.ts';
 
@@ -30,18 +31,7 @@ export function RoutePanel({
         </span>
       </div>
       {mine ? (
-        <>
-          <div className="tiny">
-            按「{route.signal}」{verbs[leg.role]} · 选错接力减 2 秒
-          </div>
-          <div className="row">
-            {leg.inputs.map((input, i) => (
-              <button key={input} className="btn sm grow" onClick={() => choose(route, i)}>
-                {input} → {leg.outputs[i]}
-              </button>
-            ))}
-          </div>
-        </>
+        <RelayGame key={route.id + step} route={route} choose={choose} />
       ) : (
         <div className="small">
           {active

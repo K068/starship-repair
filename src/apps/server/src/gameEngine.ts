@@ -393,6 +393,7 @@ export class GameEngine {
     if (!VALID_ACTIONS_BY_CONTROL_TYPE[control.controlType].includes(actionType)) return;
 
     // A switch moves even when no fault asks for it.
+    if (control.controlType === 'lever') control.state = actionType === 'lever_up' ? 'on' : 'off';
     if (control.controlType === 'toggle') {
       control.state = actionType === 'toggle_on' ? 'on' : 'off';
     }

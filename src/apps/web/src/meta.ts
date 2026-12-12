@@ -21,7 +21,7 @@ export const ROLE_META: Record<
     code: 'B',
     title: 'B · 疯狂操作手',
     short: '操作手 B',
-    desc: '面前是 8 个无字控件：4 个按键、2 个开关、2 个旋钮，颜色每局重排。只听队友口令。',
+    desc: '面前是 8 个无字控件：双键、保险键、插孔、开关、拉杆和两个旋钮，颜色每局重排。只听队友口令。',
   },
   manual: {
     code: 'C',
@@ -44,6 +44,9 @@ export const CONTROL_TYPE_LABEL: Record<ControlType, string> = {
   button: '按键',
   toggle: '开关',
   valve: '旋钮',
+  guard: '保险键',
+  lever: '拉杆',
+  cable: '插孔',
 };
 
 export const COLOR_HEX: Record<ControlColor, string> = {
@@ -61,6 +64,10 @@ export const ACTION_HINT: Record<ActionType, string> = {
   toggle_off: '拨到关',
   rotate_cw: '顺时针转',
   rotate_ccw: '逆时针转',
+  guard_press: '掀盖按下',
+  lever_up: '拉到上挡',
+  lever_down: '拉到下挡',
+  plug: '上拖插线',
 };
 
 /** Cipher words A says out loud. They are not the words B sees on the console. */

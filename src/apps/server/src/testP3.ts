@@ -2,6 +2,7 @@ import { mock } from 'node:test';
 import { createEmergencyRuntime, setHold, startIgnition, tickEmergency, type EmergencyHost } from './engineEmergency.js';
 import assert from 'node:assert/strict';
 import {
+  VALID_ACTIONS_BY_CONTROL_TYPE,
   type PlayerRole,
   type RoomState,
 } from '@starship/shared';
@@ -176,9 +177,9 @@ async function testShipExploded(): Promise<void> {
     const original = room.panelControls.find((control) => control.id === expected.controlId)!;
     // Same kind of control: every kind of control only accepts its own actions.
     const other = room.panelControls.find(
-      (control) => control.controlType === original.controlType && control.id !== original.id,
+      (control) => control.controlType !== 'button' && control.id !== original.id,
     )!;
-    engine.handleOperateControl(room.roomId, 'b', other.id, expected.actionType);
+    engine.handleOperateControl(room.roomId, 'b', other.id, VALID_ACTIONS_BY_CONTROL_TYPE[other.controlType][0]);
     assert.equal(room.phase, 'RESULT');
     assert.equal(room.result?.victory, false);
     assert.equal(room.result?.reason, '船体归零，拼夕夕号解体');
@@ -257,6 +258,40 @@ function testReconnect(): void {
   console.log('[p3] Mid-match reconnect and room cleanup passed');
 }
 
+async function testHardware(): Promise<void> {
+  const { room, engine } = makeFixture(QUIET_PLAN);
+  try {
+    engine.startGame(room.roomId, 'a', true);
+    await until(() => room.activeCrises.length > 0, 'hardware crisis');
+    const crisis = room.activeCrises[0];
+    crisis.steps = room.panelControls.flatMap((control) =>
+      (['guard', 'lever', 'cable'].includes(control.controlType)
+        ? VALID_ACTIONS_BY_CONTROL_TYPE[control.controlType]
+        : []
+      ).map((actionType) => ({
+        controlId: control.id,
+        color: control.color,
+        icon: control.icon,
+        controlType: control.controlType,
+        actionType,
+      })),
+    );
+    assert.equal(crisis.steps.length, 4);
+    for (const step of crisis.steps) {
+      const before = crisis.currentStepIndex;
+      engine.handleOperateControl(room.roomId, 'b', step.controlId, 'tap');
+      assert.equal(crisis.currentStepIndex, before);
+      engine.handleOperateControl(room.roomId, 'b', step.controlId, step.actionType);
+      assert.equal(crisis.currentStepIndex, before + 1);
+    }
+    assert.ok(!room.activeCrises.includes(crisis));
+    assert.equal(room.players.find((p) => p.role === 'operator')!.stats.wrongOps, 0);
+  } finally {
+    engine.stopAll();
+  }
+  console.log('[p3] Guard, both lever positions and cable resolved a live fault');
+}
+
 /* 6. Wrong operations drain power, cut the handbook, and cost the operator stats. */
 async function testWrongOperation(): Promise<void> {
   const { room, engine } = makeFixture(QUIET_PLAN);
@@ -266,10 +301,10 @@ async function testWrongOperation(): Promise<void> {
     const expected = room.activeCrises[0].steps[0];
     const original = room.panelControls.find((control) => control.id === expected.controlId)!;
     const other = room.panelControls.find(
-      (control) => control.controlType === original.controlType && control.id !== original.id,
+      (control) => control.controlType !== 'button' && control.id !== original.id,
     )!;
     room.sharedPower = 40;
-    engine.handleOperateControl(room.roomId, 'b', other.id, expected.actionType);
+    engine.handleOperateControl(room.roomId, 'b', other.id, VALID_ACTIONS_BY_CONTROL_TYPE[other.controlType][0]);
     assert.equal(room.shipHealth, 95);
     assert.ok(room.sharedPower <= 20.5, 'A wrong op costs 20 power');
     assert.equal(room.manualBlackoutUntil === null, false, 'Low power blacks out the handbook');
@@ -446,6 +481,7 @@ async function main(): Promise<void> {
   await testEmergencyTimeout();
   await testEmergencyHold();
   testReconnect();
+  await testHardware();
   await testWrongOperation();
   testRatingPenalties();
   testPromptHasNoNames();

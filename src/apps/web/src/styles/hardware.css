@@ -1,0 +1,145 @@
+/* Only the moving parts inside V4 seats and the relay tray. */
+.guard-cap,
+.patch-hole,
+.drive-slot,
+.drive-grip,
+.patch-tip,
+.patch-wire,
+.guard-lid {
+  position: absolute;
+  border: 3px solid var(--ink);
+  box-sizing: border-box;
+}
+.guard-cap {
+  width: 70%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--key);
+  box-shadow:
+    0 3px var(--ink),
+    inset 0 3px #fff6;
+}
+.guard-lid {
+  inset: 0;
+  z-index: 2;
+  border-radius: 10px;
+  transform-origin: top;
+  transition: transform 0.16s;
+  background: linear-gradient(125deg, #fff2 26%, #fffa 27% 33%, #fff2 34% 42%, #fff7 43% 46%, #fff2 47%);
+  border-top: 7px solid var(--metal);
+  box-shadow: inset 0 0 0 2px #fff6;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+}
+.guard-lid i {
+  font: 900 12px/15px system-ui;
+  width: 70%;
+  color: var(--yellow);
+  background: var(--ink);
+  border-radius: 5px 5px 0 0;
+}
+.safety-key[aria-expanded='true'] .guard-lid {
+  transform: perspective(140px) rotateX(82deg);
+}
+.okey.drive-key,
+.okey.patch-key {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.okey.drive-key .kface,
+.okey.patch-key .kface {
+  transform: none;
+}
+.drive-slot {
+  height: 84%;
+  width: 30%;
+  border-radius: 16px;
+  background: var(--screen-lo);
+  box-shadow:
+    inset 0 5px #0006,
+    0 2px #fff5;
+}
+.drive-slot::before,
+.drive-slot::after {
+  position: absolute;
+  width: 100%;
+  text-align: center;
+  color: var(--cream);
+  font: 900 10px/14px system-ui;
+  content: '▲';
+}
+.drive-slot::after {
+  bottom: 0;
+  content: '▼';
+}
+.drive-grip {
+  width: 94%;
+  height: 26%;
+  border-radius: 9px;
+  transform: translateY(-50%);
+  transition: top 0.11s;
+  background: repeating-linear-gradient(var(--cream) 0 4px, var(--cream-wall) 4px 6px);
+  box-shadow:
+    0 4px var(--ink),
+    inset 0 3px #fff;
+}
+.patch-hole {
+  width: 43%;
+  aspect-ratio: 1;
+  top: 24%;
+  transform: translateY(-50%);
+  background: var(--screen-lo);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 3px var(--cream-wall);
+}
+.patch-wire {
+  width: 22%;
+  bottom: -10px;
+  background: var(--cream);
+}
+.patch-tip {
+  width: 56%;
+  height: 37%;
+  transform: translateY(-50%);
+  border-radius: 5px;
+  background: var(--cream);
+  box-shadow: inset 0 -4px var(--cream-wall);
+}
+.patch-tip::before {
+  content: '';
+  position: absolute;
+  left: 20%;
+  width: 60%;
+  height: 45%;
+  top: -65%;
+  background: var(--ink);
+  border-radius: 3px 3px 0 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .guard-lid,
+  .drive-grip {
+    transition: none;
+  }
+}
+.relay-game svg {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  margin: 5px auto 7px;
+  background: var(--screen-lo);
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.relay-game svg:active {
+  cursor: grabbing;
+}
+.relay-game text {
+  font: 900 16px var(--font-body);
+  fill: var(--ink);
+  text-anchor: middle;
+}

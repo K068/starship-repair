@@ -95,13 +95,36 @@ class Repair(BrowserTest):
         for step in range(3):
             for p in pages:
                 p.locator("[data-route]").get_by_text(f"{step}/3").wait_for()
-            acting = [p for p in pages if p.locator("[data-route] button").count()]
+            acting = [p for p in pages if p.locator("[data-route] .relay-game").count()]
             self.assertEqual(len(acting), 1)
             p = acting[0]
             used.add(p)
-            panel = p.locator("[data-route]")
-            signal = re.search("按「(.)」", panel.inner_text()).group(1)
-            button(panel, signal + " →").click()
+            game = p.locator(".relay-game")
+            role = game.get_attribute("data-station")
+            signal = re.search("「(.)」", game.inner_text()).group(1)
+            svg = game.locator("svg")
+            inputs = [t.split("→")[0].strip() for t in svg.locator("text").all_text_contents()]
+            target = inputs.index(signal)
+            def move(x, y, steps=1):
+                point = svg.evaluate("""(svg, xy) => {
+                    const p = new DOMPoint(...xy).matrixTransform(svg.getScreenCTM())
+                    return [p.x, p.y]
+                }""", [x, y])
+                p.mouse.move(*point, steps=steps)
+            if role == "operator":
+                move(150, 94)
+                dest = ([52,150,248][target], 44)
+            elif role == "manual":
+                move(150, 61)
+                dest = (150, 61 + (target-1)*32)
+            else:
+                move(150, 102)
+                dest = [(83,59),(150,24),(217,59)][target]
+            p.mouse.down()
+            move(*dest, steps=4)
+            p.mouse.up()
+            if role != "operator":
+                button(game, signal + " →").click()
         self.assertEqual(len(used), 3)
         for p in pages:
             p.locator("[data-route=complete]").wait_for()
@@ -122,8 +145,8 @@ class Repair(BrowserTest):
         report.wait_for(timeout=12000)
         report.click(delay=1100)
         a.get_by_text("📡 已通报", exact=True).first.wait_for()
-        self.assertEqual(b.locator("button.okey").count(), 4)
-        self.assertEqual(b.locator(".togglekey").count(), 2)
+        self.assertEqual(b.locator("button.okey:not(.safety-key)").count(), 2)
+        self.assertEqual(b.locator(".togglekey").count(), 1)
         self.assertEqual(b.locator(".valvekey").count(), 2)
         button(c, "电路舱").click()
         self.assertGreater(c.locator(".manual-rule").count(), 0)
@@ -135,6 +158,29 @@ class Repair(BrowserTest):
         self.assertIn("rotate(0deg)", knob.get_attribute("style"))
         b.locator(".thalf.up").first.click()
         b.locator('.thalf.up[aria-pressed="true"]').first.wait_for()
+        cdp = b.context.new_cdp_session(b)
+        cdp.send("Network.enable")
+        sent = []
+        cdp.on("Network.webSocketFrameSent", lambda e: sent.append(e["response"]["payloadData"]))
+        guard = b.locator(".safety-key")
+        guard.click()
+        self.assertEqual(guard.get_attribute("aria-expanded"), "true")
+        guard.click()
+        self.assertEqual(guard.get_attribute("aria-expanded"), "false")
+        for key, start, end in [(".drive-key", .8, .15), (".drive-key", .2, .88), (".patch-key", .8, .15)]:
+            part = b.locator(key)
+            part.scroll_into_view_if_needed()
+            rect = part.bounding_box()
+            x = rect["x"] + rect["width"] / 2
+            for kind, fraction in [("touchStart", start), ("touchMove", end), ("touchEnd", None)]:
+                points = [] if fraction is None else [{"x": x, "y": rect["y"] + rect["height"] * fraction}]
+                cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+            if key == ".drive-key":
+                b.locator(f'.drive-key[aria-valuenow="{2 if end < .5 else 0}"]').wait_for()
+        b.wait_for_timeout(120)
+        actions = [re.search(r'"actionType":"(\w+)"', msg).group(1)
+                   for msg in sent if "game:operate_control" in msg]
+        self.assertEqual(actions, ["guard_press", "lever_up", "lever_down", "plug"])
         for p in pages:
             self.assertFalse(button(p, "退出房间").is_enabled())
 
