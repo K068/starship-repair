@@ -496,6 +496,15 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on(SOCKET_EVENTS.GAME_ROUTE, (payload) => {
+    try {
+      requireSocketBinding(socket, payload.roomId, payload.clientId);
+      gameEngine.handleRoute(payload.roomId, payload.clientId, payload.id, payload.step, payload.choice);
+    } catch (err) {
+      emitSocketError(socket, err);
+    }
+  });
+
   socket.on(SOCKET_EVENTS.GAME_EMERGENCY_TAP, (payload) => {
     try {
       requireSocketBinding(socket, payload.roomId, payload.clientId);

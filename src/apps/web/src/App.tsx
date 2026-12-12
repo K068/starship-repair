@@ -1,3 +1,4 @@
+import { RoutePanel } from './Route.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BLACKOUT_POWER_THRESHOLD,
@@ -610,6 +611,7 @@ export default function App() {
             <span className="tag">C 查手册</span>
             <span className="tag">B 听令操作</span>
             <span className="tag">中途有应急指令</span>
+            {view.route && <span className="tag">{view.route.name} · 开局接力 {view.route.legs.map(leg => ROLE_META[leg.role].code).join(' → ')} · 抢修加时</span>}
           </div>
           <div className="tiny muted" style={{ marginTop: 12 }}>
             {view.briefingDismissedBy.includes(clientId)
@@ -626,6 +628,13 @@ export default function App() {
             {view.briefingDismissedBy.includes(clientId) ? '✅ 已确认' : '开始抢修'}
           </button>
         </div>
+      )}
+
+      {view && !showPortal && view.phase === 'PLAYING' && (
+        <RoutePanel view={view} choose={(route, choice) => {
+          playLocal('code');
+          send(SOCKET_EVENTS.GAME_ROUTE, { id: route.id, step: route.passes.length, choice });
+        }} />
       )}
 
       {/* 对局：三端各自的主界面 */}

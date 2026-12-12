@@ -91,6 +91,17 @@ export class BotSimulator {
       return;
     }
 
+    const route = room.route;
+    if (route?.status === 'active') {
+      const step = route.passes.length;
+      const leg = route.legs[step];
+      const pilot = bots.find(bot => bot.role === leg.role);
+      if (pilot && room.elapsedSec > (route.passes[step - 1]?.at ?? 0)) {
+        this.gameEngine.handleRoute(room.roomId, pilot.clientId, route.id, step, leg.inputs.indexOf(route.signal), true);
+        return;
+      }
+    }
+
     const sequenceCrises = room.activeCrises
       .filter((c) => c.kind === 'sequence')
       .sort((a, b) => a.deadlineAt - b.deadlineAt);

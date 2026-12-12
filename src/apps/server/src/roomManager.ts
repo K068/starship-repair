@@ -160,6 +160,7 @@ export class RoomManager {
       activeCrises: [],
       activeDisrupt: null,
       radarAlerts: [],
+      route: null,
       emergency: null,
       actionLogs: [],
       result: null,
@@ -685,6 +686,14 @@ export class RoomManager {
       operatorCalibration,
       activeDisrupt: visibleDisrupt,
       radarAlerts,
+      route: room.route ? {
+        ...room.route,
+        passes: room.route.passes.map(pass => ({ ...pass })),
+        legs: room.route.legs.map((leg, i) =>
+          viewer.role === leg.role && i === room.route!.passes.length && room.route!.status === 'active'
+            ? { role: leg.role, inputs: [...leg.inputs], outputs: [...leg.outputs] }
+            : { role: leg.role, inputs: [], outputs: [] }),
+      } : null,
       emergency: projectEmergency(room.emergency, viewer.role),
       actionLogs,
       result: room.result

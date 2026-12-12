@@ -1,3 +1,4 @@
+import { applyRouteBonus, createRoute, expireRoute, relay } from './route.js';
 import {
   BLACKOUT_DURATION_MS,
   BLACKOUT_POWER_THRESHOLD,
@@ -220,6 +221,7 @@ export class GameEngine {
     room.activeDisrupt = null;
     room.radarAlerts = [];
     room.emergency = null;
+    room.route = createRoute(nextId('route'));
     room.actionLogs = [];
     room.result = null;
     room.phase = skipBriefing ? 'PLAYING' : 'BRIEFING';
@@ -713,6 +715,23 @@ export class GameEngine {
     this.callbacks.onStateChanged(room, runtime.simNow);
   }
 
+  handleRoute(roomId: string, clientId: string, id: string, step: number, choice: number, automated = false) {
+    const room = this.requireRoom(roomId);
+    const runtime = this.runtimes.get(roomId);
+    const route = room.route;
+    if (!runtime || room.phase !== 'PLAYING' || !route || route.id !== id || route.passes.length !== step) return;
+    const player = this.requirePlayer(room, clientId);
+    if (!relay(route, player, room.elapsedSec, choice, automated)) return;
+    const correct = route.passes.length > step;
+    this.appendLog(room, runtime, 'ROUTE', player,
+      correct ? `${route.name} · 第 ${step + 1} 棒送出「${route.signal}」` : '航线误选，接力时间 -2 秒');
+    if (route.status === 'complete') {
+      this.callbacks.onSfxTrigger(roomId, { type: 'sync_ok', message: `接力完成！接下来 ${route.charges} 个故障各延长 ${route.seconds} 秒` });
+    }
+    room.updatedAt = runtime.simNow;
+    this.callbacks.onStateChanged(room, runtime.simNow);
+  }
+
   handleEmergencyTap(roomId: string, clientId: string): void {
     const room = this.requireRoom(roomId);
     const runtime = this.runtimes.get(room.roomId);
@@ -838,6 +857,7 @@ export class GameEngine {
     }
 
     const now = Date.now();
+    room.route = null;
     room.phase = 'LOBBY';
     room.briefingEndsAt = null;
     room.briefingDismissedBy = [];
@@ -914,6 +934,7 @@ export class GameEngine {
       Math.min(TICK_SIM_MS, Math.max(0, TICK_SIM_MS - briefingRemainingMs));
     runtime.elapsedMs += activeTickMs;
     room.elapsedSec = Math.floor(runtime.elapsedMs / 1000);
+    if (room.route) expireRoute(room.route, room.elapsedSec);
     room.remainingSec = Math.max(0, GAME_DURATION_SEC - room.elapsedSec);
     room.sharedPower = Math.min(
       100,
@@ -1283,6 +1304,7 @@ export class GameEngine {
       branch,
     };
 
+    applyRouteBonus(room.route, crisis);
     room.activeCrises.push(crisis);
     this.appendLog(
       room,
@@ -1322,6 +1344,7 @@ export class GameEngine {
       calibration,
     };
 
+    applyRouteBonus(room.route, crisis);
     room.activeCrises.push(crisis);
     this.appendLog(
       room,
@@ -1447,6 +1470,7 @@ export class GameEngine {
     room.emergency = null;
     for (const player of room.players) player.isHoldingEmergency = false;
 
+    if (room.route?.status === 'active') room.route.status = 'interrupted';
     room.phase = 'RESULT';
     room.activeCrises = [];
     room.manualBlackoutUntil = null;

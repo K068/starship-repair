@@ -79,6 +79,33 @@ class Repair(BrowserTest):
         self.assertEqual(p.evaluate(state)["scene"], "warp")
         self.assertTrue(p.evaluate(state)["emergency"])
 
+    def test_route_relay(self):
+        """Three distinct seats relay one signal, with only the current seat able to act."""
+        host, code = self.host()
+        pages = [host, self.page(), self.page()]
+        for page in pages[1:]:
+            page.goto(self.base + "/?room=" + code)
+            button(page, "✅ 准备").wait_for()
+        for page in pages:
+            button(page, "✅ 准备").click()
+        button(host, "点火起飞").click()
+        for p in pages:
+            p.locator("[data-route]").wait_for(timeout=10000)
+        used = set()
+        for step in range(3):
+            for p in pages:
+                p.locator("[data-route]").get_by_text(f"{step}/3").wait_for()
+            acting = [p for p in pages if p.locator("[data-route] button").count()]
+            self.assertEqual(len(acting), 1)
+            p = acting[0]
+            used.add(p)
+            panel = p.locator("[data-route]")
+            signal = re.search("按「(.)」", panel.inner_text()).group(1)
+            button(panel, signal + " →").click()
+        self.assertEqual(len(used), 3)
+        for p in pages:
+            p.locator("[data-route=complete]").wait_for()
+
     def test_three_roles(self):
         """三端开局、雷达长按通报、手册翻页与注塑控制台。"""
         host, code = self.host()

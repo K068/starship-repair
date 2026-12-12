@@ -1,3 +1,4 @@
+import { applyRouteBonus } from './route.js';
 import assert from 'node:assert/strict';
 import {
   ALL_ROLES,
@@ -384,6 +385,65 @@ function testBotNamesFollowRotatedRoles(): void {
   console.log('[p0] Bot labels follow rematch role rotation passed');
 }
 
+function testRouteRelay() {
+  const manager = new RoomManager();
+  const engine = new GameEngine(manager, { onStateChanged() {}, onSfxTrigger() {} });
+  const { room } = manager.createRoom('a', 'A', 's-a', 'radar');
+  manager.joinRoom(room.roomId, 'b', 'B', 's-b', 'operator');
+  manager.joinRoom(room.roomId, 'c', 'C', 's-c', 'manual');
+  const start = () => {
+    for (const player of room.players) player.isReady = true;
+    engine.startGame(room.roomId, 'a', true);
+    return room.route!;
+  };
+  try {
+    const route = start();
+    const act = (client: string, step: number, choice: number) =>
+      engine.handleRoute(room.roomId, client, route.id, step, choice);
+    for (const [step, leg] of route.legs.entries()) {
+      const pilot = room.players.find(player => player.role === leg.role)!;
+      const other = room.players.find(player => player !== pilot)!;
+      const choice = leg.inputs.indexOf(route.signal);
+      assert.equal(manager.buildClientView(room, other.clientId).route!.legs[step].inputs.length, 0);
+      act(other.clientId, step, choice);
+      act(pilot.clientId, step, -1);
+      assert.equal(route.passes.length, step);
+      assert.equal(route.mistakes, 0);
+      act(pilot.clientId, step, choice);
+      act(pilot.clientId, step, choice);
+      assert.equal(route.passes.length, step + 1);
+    }
+    assert.equal(route.status, 'complete');
+    for (let i = 0; i <= route.charges; i++) {
+      const fault = makeConditionalCrisis(room, 'primary');
+      const before = fault.deadlineAt;
+      applyRouteBonus(route, fault);
+      assert.equal(fault.deadlineAt - before, i < route.charges ? route.seconds * 1000 : 0);
+    }
+    room.phase = 'RESULT';
+    engine.rematch(room.roomId, 'a', true);
+    assert.equal(room.route, null);
+    const fresh = start();
+    assert.notEqual(fresh.id, route.id);
+    const first = fresh.legs[0];
+    const client = room.players.find(player => player.role === first.role)!.clientId;
+    const right = first.inputs.indexOf(fresh.signal);
+    act(client, 0, right);
+    assert.equal(fresh.passes.length, 0);
+    engine.handleRoute(room.roomId, client, fresh.id, 0, (right + 1) % 3);
+    assert.equal(fresh.deadline, 14);
+    room.elapsedSec = fresh.deadline;
+    engine.handleRoute(room.roomId, client, fresh.id, 0, right);
+    assert.equal(fresh.status, 'expired');
+    assert.equal(fresh.passes.length, 0);
+    assert.equal(room.shipHealth, 100);
+  } finally {
+    engine.disposeRoom(room.roomId);
+  }
+  console.log('[p0] Route isolation, relay, reward cap, rematch and expiry passed');
+}
+
+testRouteRelay();
 testFrozenBranchProjection();
 testBotHandbookIsolation();
 testBriefingAndRatingBoundaries();

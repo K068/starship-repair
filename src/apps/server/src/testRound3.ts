@@ -194,6 +194,7 @@ function createSampleRoom(): RoomState {
     activeCrises: [],
     activeDisrupt: null,
     radarAlerts: [],
+    route: null,
     emergency: null,
     actionLogs: [
       {

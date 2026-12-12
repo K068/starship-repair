@@ -1,3 +1,4 @@
+import { FlightReport } from '../Route.tsx';
 import { useState } from 'react';
 import type { ClientRoomView, PlayerRole } from '@starship/shared';
 import { ROLE_META } from '../meta.ts';
@@ -77,6 +78,8 @@ export function Result({ view, isHost, onRematch, onLeave }: Props) {
           </div>
         </div>
       </div>
+
+      <FlightReport view={view} />
 
       {/* Per-role contribution */}
       <div className="plate">

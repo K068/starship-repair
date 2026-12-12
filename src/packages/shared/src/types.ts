@@ -402,6 +402,7 @@ export type ActionLogType =
   | 'EMERGENCY_FAIL'
   | 'RADAR_REPORT'
   | 'RADAR_CORRECTION'
+  | 'ROUTE'
   | 'GAME_END';
 
 export interface ActionLog {
@@ -439,6 +440,20 @@ export interface GameResult {
   report: AiBattleReport | null;
 }
 
+export interface RouteEvent {
+  id: string;
+  name: string;
+  signal: string;
+  legs: { role: PlayerRole; inputs: string[]; outputs: string[] }[];
+  passes: { name: string; role: PlayerRole; at: number; automated: boolean; signal: string }[];
+  deadline: number;
+  mistakes: number;
+  status: 'active' | 'expired' | 'complete' | 'interrupted';
+  seconds: number;
+  charges: number;
+  applied: number;
+}
+
 export interface RoomState {
   roomId: string;
   phase: GamePhase;
@@ -472,6 +487,7 @@ export interface RoomState {
   activeCrises: ActiveCrisis[];
   activeDisrupt: DisruptEvent | null;
   radarAlerts: RadarAlert[];
+  route: RouteEvent | null;
   emergency: EmergencyEvent | null;
   actionLogs: ActionLog[];
   result: GameResult | null;
@@ -515,6 +531,7 @@ export interface ClientRoomView {
   activeDisrupt: DisruptEvent | null;
   radarAlerts: RadarAlert[];
   /** The code is blanked unless this player may see it. */
+  route: RouteEvent | null;
   emergency: EmergencyEvent | null;
   actionLogs: ActionLog[];
   result: GameResult | null;
