@@ -8,8 +8,8 @@ let bgmBus: GainNode | null = null;
 let sfxBus: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 
-export const BGM_VOLUME = 0.16;
-export const SFX_VOLUME = 0.38;
+export const BGM_VOLUME = 0.115;
+export const SFX_VOLUME = 0.29;
 
 function ensure(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -19,6 +19,7 @@ function ensure(): AudioContext | null {
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return null;
     ctx = new Ctx();
+    void loadDeck(ctx);
 
     master = ctx.createGain();
     master.gain.value = 1;
@@ -178,115 +179,103 @@ export type LocalSfx =
 // Dock 07 — one score and one set of acoustic materials for all three stations.
 const hz = (n: number) => 440 * 2 ** ((n - 69) / 12);
 
-// Rounded pitch contours: squash, rebound, settle. Keep repeated gestures short.
-function bounce(
-  from: number,
-  bend: number,
-  end: number,
-  duration: number,
-  level: number,
-  at = 0,
-  hollow = false,
-) {
+// Oculus Audio Pack 01 (CC BY 4.0) and Kenney (CC0), 24 kHz source frames.
+// See public/sfx/quiet/CREDITS.txt.
+const cues = {
+  tap: [0, 3695],
+  back: [3935, 5425],
+  pad: [9600, 4143],
+  down: [13983, 1927],
+  up: [16150, 4690],
+  on: [21080, 5409],
+  off: [26729, 5024],
+  start: [31993, 9345],
+  stop: [41578, 12078],
+  clear: [53896, 6956],
+  error: [61092, 8043],
+  loss: [69375, 11387],
+  warn: [81002, 3344],
+  slide: [84586, 2951],
+  page: [87777, 3166],
+  switch: [91183, 3182],
+  release: [94605, 1054],
+  radio: [95899, 9966],
+  pump: [106105, 2987],
+} as const;
+type Cue = keyof typeof cues;
+const localCues: Record<LocalSfx, Cue> = {
+  ui: 'tap',
+  uiBack: 'back',
+  ready: 'on',
+  ignite: 'start',
+  keyDown: 'pad',
+  switchOn: 'switch',
+  switchOff: 'release',
+  ratchet: 'down',
+  lever: 'up',
+  pump: 'pump',
+  emgDown: 'down',
+  emgUp: 'tap',
+  flip: 'page',
+  report: 'radio',
+  correct: 'up',
+  code: 'tap',
+  purge: 'slide',
+  power: 'off',
+  slider: 'down',
+  sliderCommit: 'up',
+  cable: 'back',
+};
+const deckUrl = new URL('./deck.wav', import.meta.url).href;
+let deck: Promise<AudioBuffer | null> | undefined;
+function loadDeck(c: AudioContext) {
+  return (deck ??= fetch(deckUrl)
+    .then((r) => {
+      if (!r.ok) throw new Error('Audio unavailable');
+      return r.arrayBuffer();
+    })
+    .then((bytes) => c.decodeAudioData(bytes))
+    .catch(() => {
+      deck = undefined;
+      return null;
+    }));
+}
+let lastCue: Cue | undefined;
+let lastTime = -1;
+function sample(name: Cue) {
+  if (muted) return;
   const c = ensure();
   if (!c || !sfxBus) return;
-  const t = c.currentTime + at;
-  const osc = c.createOscillator(),
-    amp = c.createGain();
-  osc.type = hollow ? 'triangle' : 'sine';
-  osc.frequency.setValueAtTime(from, t);
-  osc.frequency.exponentialRampToValueAtTime(bend, t + duration * 0.18);
-  osc.frequency.exponentialRampToValueAtTime(end, t + duration * 0.68);
-  amp.gain.setValueAtTime(0, t);
-  amp.gain.linearRampToValueAtTime(level, t + Math.min(0.012, duration * 0.09));
-  amp.gain.exponentialRampToValueAtTime(level * 0.45, t + duration * 0.34);
-  amp.gain.exponentialRampToValueAtTime(0.0001, t + duration);
-  osc.connect(amp).connect(sfxBus);
-  osc.start(t);
-  osc.stop(t + duration);
+  const bus = sfxBus;
+  const now = c.currentTime;
+  if (lastCue === name && now - lastTime < 0.065) return;
+  lastCue = name;
+  lastTime = now;
+  void loadDeck(c).then((buffer) => {
+    if (!buffer || muted || c.currentTime - now > 0.15) return;
+    const node = c.createBufferSource();
+    node.buffer = buffer;
+    node.connect(bus);
+    const [start, length] = cues[name];
+    node.start(0, start / 24000, length / 24000);
+  });
 }
-
 export function playLocal(type: LocalSfx) {
-  if (muted) return;
-  const pitch = 0.96 + Math.random() * 0.08;
-  const pop = (f: number, d = 0.105, g = 0.22, at = 0) =>
-    bounce(f * 0.58 * pitch, f * pitch, f * 0.87 * pitch, d, g, at);
-  switch (type) {
-    case 'ui':
-      return pop(490);
-    case 'uiBack':
-      return bounce(430, 305, 225, 0.14, 0.19);
-    case 'ready':
-      pop(390);
-      return pop(585, 0.21, 0.19, 0.083);
-    case 'ignite':
-      noise({ filter: 'bandpass', freq: 510, q: 0.72, d: 0.9, gain: 0.17 });
-      return bounce(84, 142, 460, 0.85, 0.21, 0, true);
-    case 'keyDown':
-      pop(295, 0.083);
-      return pop(595, 0.052, 0.065, 0.012);
-    case 'switchOn':
-      return bounce(210, 465, 515, 0.132, 0.22, 0, true);
-    case 'switchOff':
-      return bounce(455, 278, 218, 0.135, 0.21, 0, true);
-    case 'slider':
-    case 'ratchet':
-      return pop(365, 0.056, 0.135);
-    case 'lever':
-      bounce(174, 292, 126, 0.24, 0.24);
-      return pop(360, 0.11, 0.15, 0.123);
-    case 'pump':
-      bounce(244, 131, 176, 0.17, 0.25);
-      return pop(415, 0.12, 0.13, 0.085);
-    case 'emgDown':
-      return bounce(310, 145, 110, 0.19, 0.25, 0, true);
-    case 'emgUp':
-      return bounce(135, 356, 299, 0.18, 0.21);
-    case 'flip':
-      noise({ filter: 'bandpass', freq: 1430, q: 0.88, d: 0.23, gain: 0.19 });
-      return bounce(410, 705, 330, 0.142, 0.056, 0.018);
-    case 'report':
-      pop(445, 0.092, 0.18);
-      return bounce(335, 530, 655, 0.156, 0.16, 0.08, true);
-    case 'correct':
-      return bounce(370, 560, 553, 0.22, 0.165, 0, true);
-    case 'code':
-      return pop(660, 0.113, 0.15);
-    case 'purge':
-      noise({ filter: 'bandpass', freq: 990, q: 0.95, d: 0.43, gain: 0.175 });
-      return bounce(630, 287, 155, 0.28, 0.115);
-    case 'power':
-      return bounce(134, 235, 222, 0.31, 0.205, 0, true);
-    case 'sliderCommit':
-    case 'cable':
-      return pop(269, 0.16);
-  }
+  sample(localCues[type]);
 }
-
 export function playServer(type: SfxType) {
   if (muted) return;
   if (type === 'error' || type === 'blackout' || type === 'explosion')
     navigator.vibrate?.([160, 60, 160]);
   switch (type) {
     case 'error':
-      bounce(350, 275, 265, 0.14, 0.24, 0, true);
-      return bounce(252, 186, 145, 0.23, 0.23, 0.105, true);
+      return sample('error');
     case 'blackout':
-      bounce(498, 415, 82, 0.73, 0.25, 0, true);
-      return bounce(165, 106, 92, 0.2, 0.17, 0.47);
+      return sample('stop');
     case 'explosion':
-      noise({ filter: 'lowpass', freq: 740, d: 0.72, gain: 0.35 });
-      bounce(205, 94, 52, 0.59, 0.39, 0, true);
-      // A few weightless bubbles after the puff.
-      [370, 282, 195].forEach((f, i) =>
-        bounce(f * 0.5, f, f * 0.89, 0.19, 0.16 - i * 0.028, 0.18 + i * 0.126),
-      );
-      return;
+      return sample('loss');
     case 'victory':
-      [62, 69, 74].forEach((n, i) =>
-        bounce(hz(n) * 0.84, hz(n), hz(n), 0.35 + i * 0.09, 0.18, [0, 0.104, 0.258][i], true),
-      );
-      return;
+      return sample('clear');
   }
 }
 
@@ -405,12 +394,12 @@ function score(index: number, offset: number) {
       freq: 1500,
       q: 0.7,
       d: relaxed ? 0.11 : 0.21,
-      gain: relaxed ? 0.1 : 0.24,
+      gain: relaxed ? 0.05 : 0.095,
     });
     tone({ bus, at, f: 195, f2: 140, d: 0.135, gain: 0.15 });
   }
   if (s % 4 === 2 || (scene === 'act4' && s % 2 === 1)) {
-    noise({ bus, at, filter: 'highpass', freq: 5800, d: s === 14 ? 0.13 : 0.052, gain: 0.065 });
+    noise({ bus, at, filter: 'highpass', freq: 5800, d: s === 14 ? 0.13 : 0.052, gain: 0.018 });
   }
   if (relaxed) {
     const pos = (bar % 2 ? [2, 6, 8, 14] : [0, 3, 6, 12]).indexOf(s);
@@ -475,8 +464,7 @@ export function setBgmMode(mode: BgmMode, act = 1, hull = 100, directive?: strin
   const critical = mode === 'play' && hull <= (danger ? 35 : 30);
   const active = mode === 'play' && !!directive;
   if (!muted && active && !emergency) {
-    bounce(325, 440, 440, 0.16, 0.15, 0, true);
-    bounce(420, 587, 587, 0.19, 0.15, 0.118, true);
+    sample('warn');
   }
   if (target !== scene) {
     if (target === 'lobby' || target === 'act1' || target === 'warp' || mode === 'result') step = 0;
